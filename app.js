@@ -880,6 +880,83 @@ async function pollLiveJobs(autoSwitch = true) {
   }
 }
 
+// =========================================================================
+// ADJUSTABLE SPLITTERS (MAIN COLUMNS + INBOX LIST HEIGHT)
+// =========================================================================
+(function initSplitters() {
+  const grid = $('workspaceGrid');
+  const vHandle = $('workspaceResizer');
+  const hHandle = $('inboxListResizer');
+  const listEl = $('liveJobList');
+
+  try {
+    const savedLeft = localStorage.getItem('tms_left_pane_pct');
+    if (savedLeft && grid) grid.style.setProperty('--left-pane', `${savedLeft}%`);
+    const savedListH = localStorage.getItem('tms_inbox_list_h');
+    if (savedListH && listEl) listEl.style.height = `${savedListH}px`;
+  } catch (_) {}
+
+  if (vHandle && grid) {
+    vHandle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      vHandle.classList.add('dragging');
+      document.body.classList.add('resizing-col');
+      const rect = grid.getBoundingClientRect();
+      const pad = 20;
+      const usableW = Math.max(1, rect.width - pad * 2);
+
+      const onMove = (ev) => {
+        const x = ev.clientX - rect.left - pad;
+        const pct = Math.min(72, Math.max(24, (x / usableW) * 100));
+        grid.style.setProperty('--left-pane', `${pct.toFixed(1)}%`);
+        try { localStorage.setItem('tms_left_pane_pct', pct.toFixed(1)); } catch (_) {}
+      };
+      const onUp = () => {
+        vHandle.classList.remove('dragging');
+        document.body.classList.remove('resizing-col');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    vHandle.addEventListener('dblclick', () => {
+      grid.style.setProperty('--left-pane', '42%');
+      try { localStorage.removeItem('tms_left_pane_pct'); } catch (_) {}
+    });
+  }
+
+  if (hHandle && listEl) {
+    hHandle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      hHandle.classList.add('dragging');
+      document.body.classList.add('resizing-row');
+      const startY = e.clientY;
+      const startH = listEl.getBoundingClientRect().height;
+
+      const onMove = (ev) => {
+        const nextH = Math.min(Math.round(window.innerHeight * 0.55), Math.max(76, Math.round(startH + (ev.clientY - startY))));
+        listEl.style.height = `${nextH}px`;
+        try { localStorage.setItem('tms_inbox_list_h', String(nextH)); } catch (_) {}
+      };
+      const onUp = () => {
+        hHandle.classList.remove('dragging');
+        document.body.classList.remove('resizing-row');
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+
+    hHandle.addEventListener('dblclick', () => {
+      listEl.style.height = '190px';
+      try { localStorage.removeItem('tms_inbox_list_h'); } catch (_) {}
+    });
+  }
+})();
+
 // Set browser favicon from the cat logo
 if ($('brandLogo')?.src) {
   const link = document.createElement('link');

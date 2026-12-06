@@ -85,15 +85,65 @@ body {
 
 /* Layout */
 .workspace {
+  --left-pane: 42%;
   max-width: 1440px;
   margin: 16px auto;
   padding: 0 20px;
   display: grid;
-  grid-template-columns: minmax(340px, 40%) minmax(460px, 60%);
-  gap: 16px;
+  grid-template-columns: minmax(280px, var(--left-pane)) 12px minmax(380px, 1fr);
+  gap: 0;
   align-items: start;
 }
-@media (max-width: 1020px) { .workspace { grid-template-columns: 1fr; } }
+.v-resizer {
+  align-self: stretch;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}
+.v-resizer::before {
+  content: "";
+  width: 3px;
+  height: 44px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.12s, height 0.12s;
+}
+.v-resizer:hover::before, .v-resizer.dragging::before {
+  background: var(--accent);
+  height: 72px;
+}
+.h-resizer {
+  height: 9px;
+  cursor: row-resize;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}
+.h-resizer::before {
+  content: "";
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.12s, width 0.12s;
+}
+.h-resizer:hover::before, .h-resizer.dragging::before {
+  background: var(--accent);
+  width: 56px;
+}
+body.resizing-col, body.resizing-col * { cursor: col-resize !important; user-select: none !important; }
+body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-select: none !important; }
+@media (max-width: 1020px) {
+  .workspace { grid-template-columns: 1fr; gap: 16px; }
+  .v-resizer { display: none; }
+}
 
 .panel {
   background: var(--surface);
@@ -149,7 +199,7 @@ body {
 .tab-pane { display: none; }
 .tab-pane.active { display: block; }
 
-.pane-body { padding: 14px 16px; max-height: 600px; overflow-y: auto; }
+.pane-body { padding: 14px 16px; max-height: 72vh; overflow-y: auto; }
 .empty-state {
   padding: 36px 12px;
   text-align: center;
@@ -161,8 +211,9 @@ body {
 }
 
 /* Inbox list */
-.email-list { border-bottom: 1px solid var(--border); max-height: 210px; overflow-y: auto; }
-.email-list:empty { border-bottom: none; }
+.email-list { border-bottom: 1px solid var(--border); height: 190px; min-height: 76px; max-height: 55vh; overflow-y: auto; }
+.email-list:empty { border-bottom: none; height: auto; min-height: 0; }
+.email-list:empty + .h-resizer { display: none; }
 .email-item {
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);

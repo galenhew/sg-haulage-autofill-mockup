@@ -23,7 +23,7 @@
     </div>
   </header>
 
-  <main class="workspace">
+  <main class="workspace" id="workspaceGrid">
     <!-- LEFT: INTAKE -->
     <section class="panel">
       <div class="tabs">
@@ -35,6 +35,7 @@
       <!-- LIVE INBOX -->
       <div class="tab-pane active" id="tab-live">
         <div class="email-list" id="liveJobList"></div>
+        <div class="h-resizer" id="inboxListResizer" title="Drag to resize email list (double-click to reset)"></div>
         <div class="pane-body" id="liveThreadViewer">
           <div class="empty-state">
             <p>Waiting for incoming emails.</p>
@@ -85,6 +86,8 @@
         </div>
       </div>
     </section>
+
+    <div class="v-resizer" id="workspaceResizer" title="Drag to resize panels (double-click to reset)"></div>
 
     <!-- RIGHT: JOB ORDER FORM -->
     <section class="panel" id="tmsPanel">
