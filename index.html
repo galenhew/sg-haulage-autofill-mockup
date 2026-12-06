@@ -18,7 +18,7 @@
       </span>
     </div>
     <div class="topbar-actions">
-      <button class="btn btn-ghost btn-sm" id="btnOpenZohoModal" type="button">Zoho Setup</button>
+      <button class="btn btn-ghost btn-sm" id="btnOpenZohoModal" type="button">Email Setup</button>
       <button class="btn btn-ghost btn-sm" id="btnClearForm" type="button">Clear Form</button>
     </div>
   </header>
@@ -51,8 +51,6 @@
             <span class="drop-sub">TradeNet Permit, Trucking Instruction, Delivery Order</span>
             <div class="drop-actions">
               <button class="btn btn-primary btn-sm" id="btnBrowseFile" type="button">Browse</button>
-              <a class="btn btn-ghost btn-sm" href="mock-permit-job4088.pdf" download="mock-permit-job4088.pdf" onclick="event.stopPropagation()">Permit PDF</a>
-              <a class="btn btn-ghost btn-sm" href="mock-ti-noa-permit-SI26070418.pdf" download="mock-ti-noa-permit-SI26070418.pdf" onclick="event.stopPropagation()">TI + Permit PDF</a>
             </div>
             <input type="file" id="fileInput" accept=".pdf,.txt,.eml" style="display:none" />
           </div>
@@ -66,7 +64,10 @@
           <div id="pdfRawPreviewWrap" style="display:none; margin-top:12px;">
             <div class="sub-label">
               <span id="pdfFileName"></span>
-              <span id="pdfMethodBadge" class="tag"></span>
+              <div style="display:flex; align-items:center; gap:6px;">
+                <button class="btn btn-ghost btn-sm" id="btnPreviewDroppedPdf" type="button" style="display:none; padding:2px 8px; font-size:11px;">Preview PDF</button>
+                <span id="pdfMethodBadge" class="tag"></span>
+              </div>
             </div>
             <pre class="raw-box" id="pdfRawPreview"></pre>
           </div>
@@ -243,34 +244,50 @@
     </div>
   </section>
 
-  <!-- ZOHO SETUP MODAL -->
+  <!-- EMAIL SETUP MODAL -->
   <div class="modal-backdrop" id="zohoModal">
     <div class="modal-card">
       <div class="panel-head">
-        <h2>Zoho Mail Webhook</h2>
+        <h2>Inbound Email Setup</h2>
         <button class="btn btn-ghost btn-sm" id="btnCloseZohoModal" type="button">Close</button>
       </div>
       <div class="modal-body">
         <div class="setup-block">
-          <label>Endpoint</label>
+          <label>Postmark Inbound Webhook URL</label>
           <div class="code-row">
-            <code id="webhookEndpointDisplay">https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN</code>
+            <code id="webhookEndpointDisplay">https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/postmark-inbound?token=YOUR_TOKEN</code>
             <button class="btn btn-ghost btn-sm" id="btnCopyWebhook" type="button">Copy</button>
           </div>
           <div class="test-row">
-            <input type="password" id="zohoTokenInput" placeholder="Webhook token (optional for browser test)" />
-            <button class="btn btn-primary btn-sm" id="btnTestWebhookPush" type="button">Test Push</button>
+            <input type="password" id="zohoTokenInput" placeholder="Paste webhook token to fill URL above" />
           </div>
-          <div id="testPushStatus" class="field-hint"></div>
         </div>
         <div class="setup-block">
-          <label>Zoho Mail Settings → Integrations → Developer Space → Outgoing Webhooks</label>
+          <label>Zoho Mail Filter (auto-forwards emails + PDFs)</label>
           <ul class="clean-list">
-            <li>Entity: <strong>Mail</strong></li>
             <li>Condition: <strong>Subject contains <code>TMS-NEW-JO</code></strong></li>
-            <li><strong>Limited Data List:</strong> Unchecked</li>
+            <li>Action: <strong>Forward to</strong> your Postmark <code>@inbound.postmarkapp.com</code> address</li>
+            <li>Worker runs <strong>Llama 3.3 AI + ISO 6346</strong> extraction and stores PDFs for inline preview.</li>
           </ul>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PDF PREVIEW MODAL -->
+  <div class="modal-backdrop" id="pdfPreviewModal">
+    <div class="modal-card modal-card-pdf">
+      <div class="panel-head">
+        <div class="panel-head-left">
+          <h2 id="pdfModalTitle">PDF Preview</h2>
+        </div>
+        <div class="topbar-actions">
+          <a class="btn btn-ghost btn-sm" id="pdfModalOpenTab" href="#" target="_blank" rel="noopener">Open in New Tab</a>
+          <button class="btn btn-ghost btn-sm" id="btnClosePdfModal" type="button">Close</button>
+        </div>
+      </div>
+      <div class="pdf-modal-body">
+        <iframe id="pdfModalFrame" class="pdf-frame" title="PDF Attachment Preview"></iframe>
       </div>
     </div>
   </div>

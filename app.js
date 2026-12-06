@@ -1,6 +1,7 @@
-// Minimalist LionPort TMS — Live Zoho Webhook + PDF Merge + ISO 6346 Validation
+// Minimalist LionPort TMS — Live Inbound Email + Workers AI + PDF Preview + ISO 6346
 
 let activeLiveJobId = null;
+let lastRenderedThreadKey = '';
 let activeSourceLabel = '';
 let submittedJobs = [];
 let liveJobs = [];
@@ -30,12 +31,18 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
+// =========================================================================
+// TABS
+// =========================================================================
 function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + name));
 }
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
+// =========================================================================
+// FORM STATE, DIFFS & VALIDATION
+// =========================================================================
 function clearFieldDiffs() {
   document.querySelectorAll('#jobForm .field').forEach(f => f.classList.remove('field-updated'));
   document.querySelectorAll('#jobForm .diff-pill').forEach(el => el.remove());
@@ -73,6 +80,7 @@ document.querySelectorAll('.flag-pill').forEach(pill => {
 function clearFormState() {
   forceSubmitConfirm = false;
   activeLiveJobId = null;
+  lastRenderedThreadKey = '';
   activeSourceLabel = '';
   clearFieldDiffs();
   FIELD_IDS.forEach(fid => {
@@ -223,14 +231,72 @@ FIELD_IDS.forEach(fid => {
   });
 });
 
+let lastDroppedPdfUrl = null;
+let lastDroppedPdfName = '';
+
+function openPdfPreview(url, filename) {
+  if (!url) return;
+  $('pdfModalTitle').textContent = filename || 'PDF Preview';
+  $('pdfModalOpenTab').href = url;
+  $('pdfModalFrame').src = url;
+  $('pdfPreviewModal').classList.add('open');
+}
+
+function closePdfPreview() {
+  $('pdfPreviewModal').classList.remove('open');
+  $('pdfModalFrame').src = 'about:blank';
+}
+
+$('btnClosePdfModal')?.addEventListener('click', closePdfPreview);
+$('pdfPreviewModal')?.addEventListener('click', (e) => {
+  if (e.target === $('pdfPreviewModal')) closePdfPreview();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && $('pdfPreviewModal')?.classList.contains('open')) closePdfPreview();
+});
+
+async function extractTextViaApiOrFallback(text, subject = '') {
+  try {
+    const res = await fetch(`${API_BASE}/api/extract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, subject })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.ok && data.fields) {
+        return { fields: data.fields, engine: data.engine || 'workers-ai' };
+      }
+    }
+  } catch (_) {}
+  return { fields: parseSgTruckingText(text), engine: 'local-regex' };
+}
+
+// =========================================================================
+// DROP PDF & PASTE
+// =========================================================================
 async function handleUploadedFile(file) {
   if (!file) return;
   const statusArea = $('pdfStatusArea');
   statusArea.innerHTML = '';
 
+  if (lastDroppedPdfUrl) {
+    URL.revokeObjectURL(lastDroppedPdfUrl);
+    lastDroppedPdfUrl = null;
+  }
+  const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+  const prevBtn = $('btnPreviewDroppedPdf');
+  if (isPdf) {
+    lastDroppedPdfUrl = URL.createObjectURL(file);
+    lastDroppedPdfName = file.name;
+    if (prevBtn) prevBtn.style.display = 'inline-flex';
+  } else {
+    if (prevBtn) prevBtn.style.display = 'none';
+  }
+
   let extractedText = '';
   let method = 'Text';
-  if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+  if (isPdf) {
     const res = await extractTextFromPdfFile(file);
     extractedText = res.text;
     method = res.method;
@@ -240,16 +306,20 @@ async function handleUploadedFile(file) {
 
   if (!extractedText || extractedText.length < 15) {
     $('pdfRawPreviewWrap').style.display = 'none';
-    statusArea.innerHTML = `<div class="ocr-notice">Scanned image-only PDF (${escapeHtml(file.name)}). Requires Vision OCR (Gemini API) in production.</div>`;
+    statusArea.innerHTML = `<div class="ocr-notice">Scanned image-only PDF (${escapeHtml(file.name)}) has no selectable text layer. ${isPdf ? '<button type="button" class="btn btn-ghost btn-sm" id="btnPreviewScannedPdf" style="margin-left:8px;">Preview PDF</button>' : ''}</div>`;
+    $('btnPreviewScannedPdf')?.addEventListener('click', () => openPdfPreview(lastDroppedPdfUrl, lastDroppedPdfName));
     return;
   }
 
   $('pdfFileName').textContent = file.name;
-  $('pdfMethodBadge').textContent = method;
+  $('pdfMethodBadge').textContent = 'Extracting...';
   $('pdfRawPreview').textContent = extractedText;
   $('pdfRawPreviewWrap').style.display = 'block';
+  $('formStatusText').textContent = `Extracting ${file.name} with AI...`;
 
-  const parsed = parseSgTruckingText(extractedText);
+  const { fields: parsed, engine } = await extractTextViaApiOrFallback(extractedText, file.name);
+  $('pdfMethodBadge').textContent = engine === 'workers-ai' ? `${method} · AI` : method;
+
   const shouldMerge = $('chkMergePdf').checked && FIELD_IDS.some(id => $('f-' + id).value.trim() !== '');
   if (!shouldMerge) {
     activeLiveJobId = null;
@@ -260,8 +330,12 @@ async function handleUploadedFile(file) {
   }
   $('activeSourceText').textContent = activeSourceLabel;
   populateForm(parsed, { merge: shouldMerge });
-  $('formStatusText').textContent = shouldMerge ? `Merged ${file.name}` : `Parsed ${file.name}`;
+  $('formStatusText').textContent = shouldMerge ? `Merged ${file.name} (${engine === 'workers-ai' ? 'AI' : 'Regex'})` : `Parsed ${file.name} (${engine === 'workers-ai' ? 'AI' : 'Regex'})`;
 }
+
+$('btnPreviewDroppedPdf')?.addEventListener('click', () => {
+  if (lastDroppedPdfUrl) openPdfPreview(lastDroppedPdfUrl, lastDroppedPdfName);
+});
 
 const dz = $('dropzone');
 const fi = $('fileInput');
@@ -273,17 +347,30 @@ fi.addEventListener('change', (e) => { if (e.target.files[0]) handleUploadedFile
 dz.addEventListener('drop', (e) => { if (e.dataTransfer.files[0]) handleUploadedFile(e.dataTransfer.files[0]); });
 
 $('btnClearPaste').addEventListener('click', () => { $('pasteInput').value = ''; });
-$('btnParsePaste').addEventListener('click', () => {
+$('btnParsePaste').addEventListener('click', async () => {
   const txt = $('pasteInput').value.trim();
   if (!txt) return;
-  activeLiveJobId = null;
-  clearFieldDiffs();
-  activeSourceLabel = 'Pasted text';
-  $('activeSourceText').textContent = activeSourceLabel;
-  populateForm(parseSgTruckingText(txt));
-  $('formStatusText').textContent = 'Extracted from pasted text';
+  const btn = $('btnParsePaste');
+  btn.disabled = true;
+  btn.textContent = 'Extracting...';
+  $('formStatusText').textContent = 'Extracting with AI...';
+  try {
+    activeLiveJobId = null;
+    clearFieldDiffs();
+    activeSourceLabel = 'Pasted text';
+    $('activeSourceText').textContent = activeSourceLabel;
+    const { fields, engine } = await extractTextViaApiOrFallback(txt);
+    populateForm(fields);
+    $('formStatusText').textContent = `Extracted (${engine === 'workers-ai' ? 'AI' : 'Regex'})`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Extract';
+  }
 });
 
+// =========================================================================
+// DISPATCH QUEUE
+// =========================================================================
 function updateQueueTable() {
   $('queueCountBadge').textContent = submittedJobs.length;
   const tbody = $('queueBody');
@@ -369,6 +456,9 @@ $('btnSubmitJob').addEventListener('click', async () => {
 
 $('btnClearForm').addEventListener('click', clearFormState);
 
+// =========================================================================
+// LIVE ZOHO INBOX + POLLING
+// =========================================================================
 function renderLiveJobList() {
   const list = $('liveJobList');
   $('liveCount').textContent = liveJobs.length;
@@ -401,6 +491,7 @@ function renderLiveJobList() {
 function renderLiveThreadViewer(job) {
   const viewer = $('liveThreadViewer');
   if (!job) {
+    lastRenderedThreadKey = '';
     viewer.innerHTML = `
       <div class="empty-state">
         <p>Waiting for incoming emails.</p>
@@ -410,6 +501,7 @@ function renderLiveThreadViewer(job) {
     return;
   }
 
+  lastRenderedThreadKey = `${job.id}:v${job.version}:${(job.messages || []).length}`;
   const msgs = job.messages || [];
   const logs = job.changeLog || [];
 
@@ -422,20 +514,38 @@ function renderLiveThreadViewer(job) {
       <button class="btn btn-ghost btn-sm" id="btnDeleteLiveJob" type="button">Delete</button>
     </div>
 
-    ${msgs.map((m, idx) => `
+    ${msgs.map((m, idx) => {
+      const atts = m.attachments || [];
+      const fallbackNames = (!atts.length && m.attachmentNames && m.attachmentNames.length) ? m.attachmentNames : [];
+      return `
       <div class="thread-msg ${idx === msgs.length - 1 ? 'latest' : ''}">
         <div class="thread-msg-head">
-          <strong>${escapeHtml(m.fromName)}</strong>
+          <strong>${escapeHtml(m.fromName)} ${m.engine === 'workers-ai' ? '<span class="tag tag-ok" style="margin-left:4px;">AI</span>' : ''}</strong>
           <span>${escapeHtml(m.time)}</span>
         </div>
         <div class="thread-msg-body">${escapeHtml(m.body)}</div>
+        ${atts.length ? `
+          <div class="thread-att-row">
+            ${atts.map(a => `
+              <button type="button" class="att-chip" data-att-url="${escapeHtml(API_BASE + a.url)}" data-att-name="${escapeHtml(a.filename)}">
+                <span>PDF · ${escapeHtml(a.filename)}</span>
+                <span class="att-chip-meta">Preview</span>
+              </button>
+            `).join('')}
+          </div>
+        ` : (fallbackNames.length ? `
+          <div class="thread-att-row">
+            ${fallbackNames.map(n => `<span class="tag">PDF: ${escapeHtml(n)}</span>`).join('')}
+          </div>
+        ` : '')}
         ${(m.updatedFields && m.updatedFields.length) ? `
           <div class="thread-msg-tags">
             ${m.updatedFields.map(f => `<span class="tag tag-info">${idx === 0 ? '+' : '↻'} ${escapeHtml(f)}</span>`).join('')}
           </div>
         ` : ''}
       </div>
-    `).join('')}
+    `;
+    }).join('')}
 
     <div class="reply-box">
       <textarea id="liveReplyInput" placeholder="Send follow-up reply to patch this job..."></textarea>
@@ -450,6 +560,10 @@ function renderLiveThreadViewer(job) {
       </div>
     ` : ''}
   `;
+
+  viewer.querySelectorAll('.att-chip[data-att-url]').forEach(btn => {
+    btn.addEventListener('click', () => openPdfPreview(btn.dataset.attUrl, btn.dataset.attName));
+  });
 
   $('btnSendLiveReply')?.addEventListener('click', async () => {
     const txt = $('liveReplyInput').value.trim();
@@ -562,7 +676,10 @@ async function pollLiveJobs(autoSwitch = true) {
       selectLiveJob(updatedJob.id, true);
     } else if (activeLiveJobId) {
       const active = liveJobs.find(j => j.id === activeLiveJobId);
-      if (active) renderLiveThreadViewer(active);
+      if (active) {
+        const key = `${active.id}:v${active.version}:${(active.messages || []).length}`;
+        if (key !== lastRenderedThreadKey) renderLiveThreadViewer(active);
+      }
     }
   } catch (_) {
     $('liveSyncPill').classList.add('offline');
@@ -570,13 +687,16 @@ async function pollLiveJobs(autoSwitch = true) {
   }
 }
 
+// =========================================================================
+// EMAIL SETUP MODAL
+// =========================================================================
 $('btnOpenZohoModal').addEventListener('click', () => $('zohoModal').classList.add('open'));
 $('btnCloseZohoModal').addEventListener('click', () => $('zohoModal').classList.remove('open'));
 $('zohoModal').addEventListener('click', (e) => { if (e.target === $('zohoModal')) $('zohoModal').classList.remove('open'); });
 
 $('zohoTokenInput').addEventListener('input', () => {
   const tok = $('zohoTokenInput').value.trim() || 'YOUR_TOKEN';
-  $('webhookEndpointDisplay').textContent = `https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=${tok}`;
+  $('webhookEndpointDisplay').textContent = `https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/postmark-inbound?token=${tok}`;
 });
 
 $('btnCopyWebhook').addEventListener('click', () => {
@@ -585,31 +705,6 @@ $('btnCopyWebhook').addEventListener('click', () => {
   setTimeout(() => { $('btnCopyWebhook').textContent = 'Copy'; }, 1200);
 });
 
-$('btnTestWebhookPush').addEventListener('click', async () => {
-  const tok = $('zohoTokenInput').value.trim();
-  const st = $('testPushStatus');
-  if (!tok) { st.textContent = 'Enter token first.'; return; }
-  st.textContent = 'Sending...';
-  try {
-    const res = await fetch(`${API_BASE}/api/zoho-webhook?token=${encodeURIComponent(tok)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fromAddress: 'suresh@harbourwayfnt.com',
-        sender: 'Harbourway Freight & Trade',
-        subject: '[TMS-NEW-JO] JOB NO 4088 - DFSU3184923 - ONE HORIZON 012E',
-        html: '<p>Hi Philip, We have one incoming FCL, current ETA 18th March. Job No: 4088. Arrange delivery to my customer place either 19th or 20th March and truck out on the same day. Pls call customer 1 hr before reaching, unload within 15 mins.</p><p>Delivery to<br>Veralink (S) Pte Ltd<br>108G PASIR PANJANG ROAD<br>#03-14 CITILINK WAREHOUSE COMPLEX<br>SINGAPORE 118535</p>'
-      })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-    st.textContent = `Sent (${data.mode})`;
-    $('zohoModal').classList.remove('open');
-    await pollLiveJobs(true);
-  } catch (err) {
-    st.textContent = err.message;
-  }
-});
-
+// INIT: Start clean, poll live D1 inbox
 pollLiveJobs(false);
 setInterval(() => pollLiveJobs(true), 2500);

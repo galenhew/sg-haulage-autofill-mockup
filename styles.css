@@ -198,6 +198,31 @@ body {
 .thread-msg-head strong { color: var(--text); }
 .thread-msg-body { padding: 8px 10px; white-space: pre-wrap; font-size: 12.2px; }
 .thread-msg-tags { padding: 0 10px 7px; display: flex; flex-wrap: wrap; gap: 4px; }
+.thread-att-row {
+  padding: 0 10px 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+.att-chip:hover { background: var(--subtle); border-color: var(--accent); }
+.att-chip-meta { font-weight: 500; color: var(--muted); font-size: 10.5px; }
+.modal-card-pdf { width: 920px; max-width: 96vw; }
+.pdf-modal-body { height: 80vh; background: #1e293b; }
+.pdf-frame { width: 100%; height: 100%; border: none; display: block; background: #fff; }
 
 .reply-box { margin-top: 10px; }
 .reply-box textarea, .paste-area {
