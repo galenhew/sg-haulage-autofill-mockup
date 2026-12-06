@@ -3,418 +3,278 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LionPort Haulage AI — SG Container Trucking Auto-Fill Demo</title>
-  <!-- Optional PDF.js for complex compressed PDFs (graceful offline fallback built-in) -->
+  <title>LionPort TMS</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Top Bar -->
   <header class="topbar">
     <div class="brand">
-      <div class="brand-icon">LP</div>
-      <div>
-        <h1>LionPort Haulage AI — Ops Auto-Fill Prototype</h1>
-        <div class="brand-sub">Singapore Short-Haul Container Trucking · Email &amp; PDF → TMS Web Form</div>
-      </div>
-    </div>
-    <div class="topbar-right">
-      <div class="live-pill" id="liveSyncPill" title="Polling Cloudflare D1 every 2.5s for incoming Zoho Mail webhooks">
+      <span class="brand-mark">LP</span>
+      <span class="brand-name">LionPort TMS</span>
+      <span class="live-status" id="liveSyncPill">
         <span class="live-dot"></span>
-        <span id="liveSyncText">Live Zoho Sync</span>
-      </div>
-      <div class="metric-pill">
-        <span>Jobs Submitted: <strong id="statJobs">0</strong></span>
-        <span>·</span>
-        <span>Est. Time Saved: <strong id="statTime">0m 00s</strong></span>
-      </div>
-      <button class="btn btn-outline-light" id="btnOpenZohoModal" title="View live webhook URL and Zoho Mail setup guide">
-        ⚡ Connect Zoho Mail
-      </button>
-      <button class="btn btn-outline-light" id="btnSimulateEmail" title="Simulate a new incoming email from a freight forwarder">
-        📩 Simulate Email
-      </button>
-      <button class="btn btn-primary" id="btnJumpDrop">
-        📄 Drop PDF
-      </button>
+        <span id="liveSyncText">Live</span>
+      </span>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn btn-ghost btn-sm" id="btnOpenZohoModal" type="button">Zoho Setup</button>
+      <button class="btn btn-ghost btn-sm" id="btnClearForm" type="button">Clear Form</button>
     </div>
   </header>
 
-  <!-- Live Workflow Pipeline Strip -->
-  <div class="pipeline-bar">
-    <div class="steps">
-      <span class="step-chip active" id="step1">1. Gmail / PDF Intake</span>
-      <span class="step-arrow">→</span>
-      <span class="step-chip" id="step2">2. AI Extraction + ISO 6346 Check</span>
-      <span class="step-arrow">→</span>
-      <span class="step-chip" id="step3">3. Human Review + WhatsApp Alert</span>
-      <span class="step-arrow">→</span>
-      <span class="step-chip" id="step4">4. TMS Dispatch + Auto Drive Archive</span>
-    </div>
-    <div class="arch-note">
-      <span>💡 Recommended SG Flow: Watch <strong>Gmail ops@</strong> directly · Alert via <strong>WhatsApp</strong> · Auto-archive PDFs to <strong>Google Drive</strong></span>
-    </div>
-  </div>
-
-  <!-- Main Split Workspace -->
   <main class="workspace">
-    <!-- LEFT PANEL: INTAKE SOURCE -->
+    <!-- LEFT: INTAKE -->
     <section class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span>📥 Intake Source</span>
-          <span class="badge badge-teal" id="sourceModeBadge">Gmail Auto-Watch</span>
-        </div>
-        <span style="font-size:11.5px; color:var(--text-subtle);">Hover form fields to highlight source</span>
-      </div>
-
       <div class="tabs">
-        <button class="tab-btn" data-tab="live">🟢 Live Zoho (<span id="liveCount">0</span>)</button>
-        <button class="tab-btn active" data-tab="gmail">✉️ Demo Inbox (<span id="inboxCount">3</span>)</button>
-        <button class="tab-btn" data-tab="pdf">📄 Drop PDF</button>
-        <button class="tab-btn" data-tab="paste">💬 Paste Chat</button>
+        <button class="tab-btn active" data-tab="live">Live Inbox (<span id="liveCount">0</span>)</button>
+        <button class="tab-btn" data-tab="pdf">Drop PDF</button>
+        <button class="tab-btn" data-tab="paste">Paste</button>
       </div>
 
-      <!-- TAB 0: LIVE ZOHO MAIL INBOX (REAL CLOUDFLARE D1 + WEBHOOK) -->
-      <div class="tab-pane" id="tab-live">
-        <div class="live-toolbar">
-          <span style="font-size:11.5px; color:var(--text-muted);">Auto-syncs every 2.5s · Patches fields live on email replies</span>
-          <div style="display:flex; gap:6px;">
-            <button class="btn btn-ghost btn-sm" id="btnRefreshLive" type="button">↻ Sync Now</button>
-            <button class="btn btn-primary btn-sm" id="btnOpenZohoModal2" type="button">⚡ Setup Zoho</button>
-          </div>
-        </div>
+      <!-- LIVE ZOHO INBOX -->
+      <div class="tab-pane active" id="tab-live">
         <div class="email-list" id="liveJobList"></div>
-        <div class="email-viewer" id="liveThreadViewer">
-          <div class="live-empty-box">
-            <div style="font-size:26px; margin-bottom:6px;">📡</div>
-            <h4>Listening for Live Zoho Mail Webhooks…</h4>
-            <p>Send a real email to your Zoho Mail (or reply to an existing thread) and this form will auto-fill and patch changed fields live with zero refresh.</p>
-            <button class="btn btn-primary btn-sm" id="btnOpenZohoModal3" type="button">⚡ Connect Zoho Mail (2-min setup)</button>
+        <div class="pane-body" id="liveThreadViewer">
+          <div class="empty-state">
+            <p>Waiting for incoming emails.</p>
+            <span>Send an email with <code>TMS-NEW-JO</code> in the subject.</span>
           </div>
         </div>
       </div>
 
-      <!-- TAB 1: GMAIL INBOX -->
-      <div class="tab-pane active" id="tab-gmail">
-        <div class="email-list" id="emailList"></div>
-        <div class="email-viewer" id="emailViewer">
-          <div style="text-align:center; padding:32px 12px; color:var(--text-subtle); font-size:13px;">
-            Select an incoming email above to inspect and auto-fill the TMS form.
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB 2: DROP PDF / FILE -->
+      <!-- DROP PDF -->
       <div class="tab-pane" id="tab-pdf">
-        <div class="drop-area-wrap">
+        <div class="pane-body">
           <div class="dropzone" id="dropzone">
-            <div class="dropzone-icon">📂</div>
-            <h4>Drop a TradeNet Permit / Trucking Instruction PDF here</h4>
-            <p>Supports text-selectable <code>.pdf</code>, <code>.txt</code>, or <code>.eml</code> files — extracts Permit No, container, seal, B/L, vessel/voyage, FTZ terminal, weight (/TNE or KG), SG postal code &amp; flags directly in your browser.</p>
+            <p class="drop-title">Drop PDF, TXT, or EML</p>
+            <span class="drop-sub">TradeNet Permit, Trucking Instruction, Delivery Order</span>
             <div class="drop-actions">
-              <button class="btn btn-primary btn-sm" id="btnBrowseFile" type="button">Choose File from Computer</button>
-              <a class="btn btn-ghost btn-sm" href="sample-tradenet-permit.pdf" download="sample-tradenet-permit.pdf" onclick="event.stopPropagation()" style="text-decoration:none;">⬇ Sample TradeNet Permit (.pdf)</a>
-              <a class="btn btn-ghost btn-sm" href="sample-trucking-instruction.pdf" download="sample-trucking-instruction.pdf" onclick="event.stopPropagation()" style="text-decoration:none;">⬇ Sample Trucking Instr. (.pdf)</a>
+              <button class="btn btn-primary btn-sm" id="btnBrowseFile" type="button">Browse</button>
+              <a class="btn btn-ghost btn-sm" href="mock-permit-job4088.pdf" download="mock-permit-job4088.pdf" onclick="event.stopPropagation()">Permit PDF</a>
+              <a class="btn btn-ghost btn-sm" href="mock-ti-noa-permit-SI26070418.pdf" download="mock-ti-noa-permit-SI26070418.pdf" onclick="event.stopPropagation()">TI + Permit PDF</a>
             </div>
             <input type="file" id="fileInput" accept=".pdf,.txt,.eml" style="display:none" />
           </div>
 
+          <label class="merge-toggle">
+            <input type="checkbox" id="chkMergePdf" checked />
+            <span>Merge extracted PDF fields into current job (keep existing email fields)</span>
+          </label>
+
           <div id="pdfStatusArea"></div>
           <div id="pdfRawPreviewWrap" style="display:none; margin-top:12px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--text-muted); margin-bottom:4px;">
-              <strong>Extracted Document Text (<span id="pdfFileName"></span>)</strong>
-              <span class="badge badge-blue" id="pdfMethodBadge">Local Parser</span>
+            <div class="sub-label">
+              <span id="pdfFileName"></span>
+              <span id="pdfMethodBadge" class="tag"></span>
             </div>
-            <div class="raw-extract-box" id="pdfRawPreview"></div>
+            <pre class="raw-box" id="pdfRawPreview"></pre>
           </div>
         </div>
       </div>
 
-      <!-- TAB 3: PASTE EMAIL / WHATSAPP -->
+      <!-- PASTE -->
       <div class="tab-pane" id="tab-paste">
-        <div class="paste-wrap">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:8px; flex-wrap:wrap;">
-            <span style="font-size:12px; color:var(--text-muted); font-weight:600;">Paste any forwarder email or WhatsApp booking text:</span>
-            <button class="btn btn-ghost btn-sm" id="btnLoadSampleWA" type="button">Load Sample SG WhatsApp</button>
-          </div>
-          <textarea id="pasteInput" placeholder="e.g. Boss tmr 0900 1x40HC CMAU8192049 import from Pasir Panjang to 8 Benoi Sector Singapore 629843, B/L CMASG992014, empty return Wing Seng Depot, gross 19800kg, live unstuffing..."></textarea>
-          <div style="margin-top:10px; display:flex; justify-content:flex-end; gap:8px;">
+        <div class="pane-body">
+          <textarea id="pasteInput" class="paste-area" placeholder="Paste email or message text..."></textarea>
+          <div class="row-end" style="margin-top:8px;">
             <button class="btn btn-ghost btn-sm" id="btnClearPaste" type="button">Clear</button>
-            <button class="btn btn-primary btn-sm" id="btnParsePaste" type="button">⚡ Extract &amp; Auto-Fill Form</button>
+            <button class="btn btn-primary btn-sm" id="btnParsePaste" type="button">Extract</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- RIGHT PANEL: TARGET TMS WEB FORM -->
+    <!-- RIGHT: JOB ORDER FORM -->
     <section class="panel" id="tmsPanel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span>🚛 SG Haulage TMS — New Job Order</span>
-          <span class="badge badge-slate" id="draftBadge">Ready</span>
+      <div class="panel-head">
+        <div class="panel-head-left">
+          <h2>Job Order</h2>
+          <span class="tag" id="draftBadge">Empty</span>
         </div>
-        <div style="display:flex; gap:6px;">
-          <button class="btn btn-ghost btn-sm" id="btnReRun" type="button" title="Re-run extraction animation">↻ Re-Extract</button>
-          <button class="btn btn-ghost btn-sm" id="btnClearForm" type="button">Clear</button>
-        </div>
-      </div>
-
-      <div class="extract-progress" id="extractProgress">
-        <div class="spinner"></div>
-        <span id="extractProgressText">Extracting fields from email &amp; attachment...</span>
-      </div>
-
-      <div class="status-banner idle" id="formStatusBanner">
-        <span id="formStatusText">Select an email, drop a PDF, or paste a booking message on the left to auto-fill.</span>
-        <span id="formConfidenceSummary"></span>
+        <span class="head-status" id="formStatusText"></span>
       </div>
 
       <form class="form-body" id="jobForm" autocomplete="off">
-        <div class="form-section-title">1. Booking, Customs Permit &amp; Vessel Details</div>
         <div class="form-grid">
           <div class="field col-4" data-field="jobType">
-            <label class="field-label"><span>Job Type</span><span class="conf-tag" id="conf-jobType"></span></label>
+            <label>Job Type</label>
             <select id="f-jobType">
-              <option value="">-- Select --</option>
-              <option value="Import Laden">Import Laden (Port → Warehouse)</option>
-              <option value="Export Stuffing">Export Stuffing (Warehouse → Port)</option>
-              <option value="Shifting / Transfer">Shifting / Local Transfer</option>
-              <option value="Empty Repo">Empty Repo / Depot Transfer</option>
+              <option value="">—</option>
+              <option value="Import Laden">Import Laden</option>
+              <option value="Export Stuffing">Export Stuffing</option>
+              <option value="Shifting / Transfer">Shifting / Transfer</option>
+              <option value="Empty Repo">Empty Repo</option>
             </select>
           </div>
           <div class="field col-4" data-field="customer">
-            <label class="field-label"><span>Customer / Forwarder</span><span class="conf-tag" id="conf-customer"></span></label>
-            <input type="text" id="f-customer" placeholder="e.g. Harbourway Freight &amp; Trade" />
+            <label>Customer / Forwarder</label>
+            <input type="text" id="f-customer" />
           </div>
           <div class="field col-4" data-field="blNumber">
-            <label class="field-label"><span>B/L or Booking No.</span><span class="conf-tag" id="conf-blNumber"></span></label>
-            <input type="text" id="f-blNumber" class="mono" placeholder="e.g. ONEYHAMF08124400" />
+            <label>B/L No.</label>
+            <input type="text" id="f-blNumber" class="mono" />
           </div>
+
           <div class="field col-4" data-field="vesselVoyage">
-            <label class="field-label"><span>Vessel / Voyage</span><span class="conf-tag" id="conf-vesselVoyage"></span></label>
-            <input type="text" id="f-vesselVoyage" placeholder="e.g. ONE HORIZON / 012E" />
+            <label>Vessel / Voyage</label>
+            <input type="text" id="f-vesselVoyage" />
           </div>
           <div class="field col-3" data-field="doRef">
-            <label class="field-label"><span>Job No. / DO Ref</span><span class="conf-tag" id="conf-doRef"></span></label>
-            <input type="text" id="f-doRef" class="mono" placeholder="e.g. 4088" />
+            <label>Job / DO Ref</label>
+            <input type="text" id="f-doRef" class="mono" />
           </div>
           <div class="field col-3" data-field="permitNo">
-            <label class="field-label"><span>Customs Permit No.</span><span class="conf-tag" id="conf-permitNo"></span></label>
-            <input type="text" id="f-permitNo" class="mono" placeholder="e.g. IG6C048912T" />
+            <label>Permit No.</label>
+            <input type="text" id="f-permitNo" class="mono" />
           </div>
           <div class="field col-2" data-field="etaDate">
-            <label class="field-label"><span>ETA SG</span><span class="conf-tag" id="conf-etaDate"></span></label>
-            <input type="text" id="f-etaDate" class="mono" placeholder="08/12/26" />
+            <label>ETA</label>
+            <input type="text" id="f-etaDate" class="mono" />
           </div>
-        </div>
 
-        <div class="form-section-title">2. Container Specification (Live ISO 6346 Validation)</div>
-        <div class="form-grid">
           <div class="field col-4" data-field="containerNo">
-            <label class="field-label"><span>Container No.</span><span class="conf-tag" id="conf-containerNo"></span></label>
-            <input type="text" id="f-containerNo" class="mono" placeholder="DFSU3184923" maxlength="11" />
+            <label><span>Container No.</span><span class="inline-meta" id="conf-containerNo"></span></label>
+            <input type="text" id="f-containerNo" class="mono" maxlength="11" />
             <div class="field-hint" id="hint-containerNo"></div>
           </div>
           <div class="field col-3" data-field="sizeType">
-            <label class="field-label"><span>Size / Type</span><span class="conf-tag" id="conf-sizeType"></span></label>
+            <label>Size / Type</label>
             <select id="f-sizeType">
-              <option value="">-- Select --</option>
-              <option value="20GP">20GP (20ft Std)</option>
-              <option value="40GP">40GP (40ft Std)</option>
-              <option value="40HC">40HC (40ft High Cube)</option>
-              <option value="40RF">40RF (40ft Reefer)</option>
-              <option value="20OT">20OT (20ft Open Top)</option>
+              <option value="">—</option>
+              <option value="20GP">20GP</option>
+              <option value="40GP">40GP</option>
+              <option value="40HC">40HC</option>
+              <option value="40RF">40RF</option>
+              <option value="20OT">20OT</option>
             </select>
           </div>
           <div class="field col-3" data-field="sealNo">
-            <label class="field-label"><span>Seal No.</span><span class="conf-tag" id="conf-sealNo"></span></label>
-            <input type="text" id="f-sealNo" class="mono" placeholder="e.g. 048291" />
+            <label>Seal No.</label>
+            <input type="text" id="f-sealNo" class="mono" />
           </div>
           <div class="field col-2" data-field="weightKg">
-            <label class="field-label"><span>Weight (kg)</span><span class="conf-tag" id="conf-weightKg"></span></label>
-            <input type="text" id="f-weightKg" class="mono" placeholder="3420" />
+            <label>Weight (kg)</label>
+            <input type="text" id="f-weightKg" class="mono" />
           </div>
-        </div>
 
-        <div class="form-section-title">3. Singapore Route, Terminal &amp; Slot</div>
-        <div class="form-grid">
           <div class="field col-6" data-field="pickupLocation">
-            <label class="field-label"><span>Pickup Terminal / Place of Release</span><span class="conf-tag" id="conf-pickupLocation"></span></label>
-            <input type="text" id="f-pickupLocation" placeholder="e.g. PSA Pasir Panjang FTZ (PPZ)" />
+            <label>Pickup / Place of Release</label>
+            <input type="text" id="f-pickupLocation" />
           </div>
           <div class="field col-6" data-field="depot">
-            <label class="field-label"><span>Empty Return / Collection Depot</span><span class="conf-tag" id="conf-depot"></span></label>
-            <input type="text" id="f-depot" placeholder="e.g. MCC Transport Depot" />
+            <label>Empty Return Depot</label>
+            <input type="text" id="f-depot" />
           </div>
+
           <div class="field col-9" data-field="deliveryAddress">
-            <label class="field-label"><span>Delivery / Stuffing Address</span><span class="conf-tag" id="conf-deliveryAddress"></span></label>
-            <input type="text" id="f-deliveryAddress" placeholder="e.g. 108G Pasir Panjang Rd, #03-14 Citilink" />
+            <label>Delivery Address</label>
+            <input type="text" id="f-deliveryAddress" />
           </div>
           <div class="field col-3" data-field="postalCode">
-            <label class="field-label"><span>SG Postal</span><span class="conf-tag" id="conf-postalCode"></span></label>
-            <input type="text" id="f-postalCode" class="mono" placeholder="118535" maxlength="6" />
+            <label>Postal</label>
+            <input type="text" id="f-postalCode" class="mono" maxlength="6" />
             <div class="field-hint" id="hint-postalCode"></div>
           </div>
+
           <div class="field col-6" data-field="requestedDate">
-            <label class="field-label"><span>Requested Date</span><span class="conf-tag" id="conf-requestedDate"></span></label>
-            <input type="text" id="f-requestedDate" placeholder="e.g. 09 Dec 2026" />
+            <label>Delivery Date</label>
+            <input type="text" id="f-requestedDate" />
           </div>
           <div class="field col-6" data-field="timeSlot">
-            <label class="field-label"><span>Time Slot / Same-Day Truck Out</span><span class="conf-tag" id="conf-timeSlot"></span></label>
-            <input type="text" id="f-timeSlot" placeholder="e.g. 08:30 - 09:00 AM (Truck out 2PM)" />
+            <label>Time Slot</label>
+            <input type="text" id="f-timeSlot" />
             <div class="field-hint" id="hint-timeSlot"></div>
           </div>
-        </div>
 
-        <div class="form-section-title">4. Special SG Operational Flags &amp; Remarks</div>
-        <div class="form-grid">
           <div class="field col-12" data-field="flags">
             <div class="flags-row" id="flagsRow">
-              <span class="flag-pill warn" data-flag="jiPass">🛂 Jurong Island Pass</span>
-              <span class="flag-pill danger" data-flag="dgCargo">☣️ DG Cargo</span>
-              <span class="flag-pill" data-flag="reefer">❄️ Genset / Reefer</span>
-              <span class="flag-pill" data-flag="liveUnstuff">⏱️ Live Unstuff / Same-Day Out</span>
-              <span class="flag-pill warn" data-flag="customsP1">🛃 P1 Customs / SFA</span>
-              <span class="flag-pill warn" data-flag="overweight">⚖️ Overweight / OOG</span>
+              <span class="flag-pill" data-flag="jiPass">JI Pass</span>
+              <span class="flag-pill danger" data-flag="dgCargo">DG</span>
+              <span class="flag-pill" data-flag="reefer">Reefer / Genset</span>
+              <span class="flag-pill" data-flag="liveUnstuff">Same-Day / Live</span>
+              <span class="flag-pill warn" data-flag="customsP1">P1 Customs / SFA</span>
+              <span class="flag-pill warn" data-flag="overweight">Overweight</span>
             </div>
           </div>
+
           <div class="field col-12" data-field="remarks">
-            <label class="field-label"><span>Driver / Ops Remarks</span><span class="conf-tag" id="conf-remarks"></span></label>
-            <textarea id="f-remarks" rows="2" placeholder="Special site rules, warehouse contact, chassis notes..."></textarea>
+            <label>Remarks</label>
+            <textarea id="f-remarks" rows="2"></textarea>
           </div>
         </div>
       </form>
 
       <div class="form-footer">
-        <div class="drive-sync-note">
-          <span>📁 Auto-Archive on Submit:</span>
-          <code id="driveArchivePath">/Drive/DO-Archive/2026-12/pending.pdf</code>
-        </div>
-        <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn btn-ghost" id="btnSaveDraft" type="button">Save Draft</button>
-          <button class="btn btn-primary" id="btnSubmitJob" type="button">✅ Approve &amp; Push to Dispatch</button>
-        </div>
+        <span class="footer-meta" id="activeSourceText"></span>
+        <button class="btn btn-primary" id="btnSubmitJob" type="button">Approve &amp; Dispatch</button>
       </div>
     </section>
   </main>
 
-  <!-- BOTTOM PANEL: TODAY'S DISPATCH QUEUE -->
+  <!-- DISPATCH QUEUE -->
   <section class="queue-section">
     <div class="panel">
-      <div class="panel-header">
-        <div class="panel-title">
-          <span>📋 Today's Dispatch Queue (TMS Live Feed)</span>
-          <span class="badge badge-green" id="queueCountBadge">0 Jobs Ready</span>
+      <div class="panel-head">
+        <div class="panel-head-left">
+          <h2>Dispatch Queue</h2>
+          <span class="tag" id="queueCountBadge">0</span>
         </div>
-        <span style="font-size:11.5px; color:var(--text-subtle);">Approved jobs push directly to Prime Mover Planner + archive source PDF to Google Drive</span>
       </div>
-      <div class="queue-table-wrap">
+      <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Job ID</th>
+              <th>Job</th>
               <th>Type</th>
-              <th>Container / Size</th>
-              <th>Route (Pickup → Delivery)</th>
+              <th>Container</th>
+              <th>Permit</th>
+              <th>Route</th>
               <th>Date &amp; Slot</th>
               <th>Flags</th>
-              <th>Source &amp; Drive Archive</th>
               <th>Status</th>
             </tr>
           </thead>
           <tbody id="queueBody">
-            <tr>
-              <td colspan="8" class="empty-queue">No jobs pushed yet. Review an extracted job above and click <strong>Approve &amp; Push to Dispatch</strong>.</td>
-            </tr>
+            <tr><td colspan="8" class="empty-row">No dispatched jobs.</td></tr>
           </tbody>
         </table>
       </div>
     </div>
   </section>
 
-  <!-- ZOHO MAIL LIVE WEBHOOK SETUP MODAL -->
+  <!-- ZOHO SETUP MODAL -->
   <div class="modal-backdrop" id="zohoModal">
     <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <h3>⚡ Live Zoho Mail → Web Form Integration</h3>
-          <div style="font-size:12px; color:var(--text-subtle);">Real Cloudflare Worker + D1 backend · Supports initial emails &amp; ongoing reply threads</div>
-        </div>
-        <button class="btn btn-ghost btn-sm" id="btnCloseZohoModal" type="button">✕ Close</button>
+      <div class="panel-head">
+        <h2>Zoho Mail Webhook</h2>
+        <button class="btn btn-ghost btn-sm" id="btnCloseZohoModal" type="button">Close</button>
       </div>
       <div class="modal-body">
-        <div class="setup-step">
-          <div class="setup-step-title">1. Your Live Webhook Endpoint</div>
-          <div class="code-copy-row">
+        <div class="setup-block">
+          <label>Endpoint</label>
+          <div class="code-row">
             <code id="webhookEndpointDisplay">https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN</code>
             <button class="btn btn-ghost btn-sm" id="btnCopyWebhook" type="button">Copy</button>
           </div>
-          <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="password" id="zohoTokenInput" placeholder="Paste your webhook token here to test from browser..." style="flex:1; min-width:220px; padding:6px 10px; border:1px solid var(--border-strong); border-radius:6px; font-family:var(--mono); font-size:12px;" />
-            <button class="btn btn-primary btn-sm" id="btnTestWebhookPush" type="button">🚀 Send Live Test Email</button>
+          <div class="test-row">
+            <input type="password" id="zohoTokenInput" placeholder="Webhook token (optional for browser test)" />
+            <button class="btn btn-primary btn-sm" id="btnTestWebhookPush" type="button">Test Push</button>
           </div>
-          <div id="testPushStatus" style="font-size:11.5px; margin-top:6px; color:var(--text-muted);"></div>
+          <div id="testPushStatus" class="field-hint"></div>
         </div>
-
-        <div class="setup-step">
-          <div class="setup-step-title">2A. Zoho Mail Outgoing Webhooks (Native — 2 mins)</div>
-          <ol class="setup-list">
-            <li>Open <strong>Zoho Mail Settings → Integrations → Developer Space → Outgoing Webhooks → New Webhook</strong>.</li>
-            <li>Paste your Webhook URL above, select Entity: <strong>Mail</strong>.</li>
-            <li>Condition: <strong>Subject contains <code>TMS-NEW-JO</code></strong> <em>(also enforced server-side — all other emails are dropped and never stored)</em>.</li>
-            <li>Leave <strong>Limited Data List UNCHECKED</strong> so full email body is sent, and click <strong>Save</strong>.</li>
-          </ol>
-        </div>
-
-        <div class="setup-step">
-          <div class="setup-step-title">2B. Alternative: Zoho Mail Filter + Deluge Custom Function</div>
-          <pre class="code-block" id="delugeSnippet">if (subject.containsIgnoreCase("TMS-NEW-JO"))
-{
-  response = invokeurl
-  [
-    url: "https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN"
-    type: POST
-    parameters: {
-      "from": fromAddress,
-      "subject": subject,
-      "body": content
-    }
-  ];
-}</pre>
-        </div>
-
-        <div class="setup-step" style="margin-bottom:0;">
-          <div class="setup-step-title">3. How Live Thread Updates Work (Privacy Protected)</div>
-          <p style="margin:0; font-size:12px; color:var(--text-muted);">
-            Only emails with <code>TMS-NEW-JO</code> in the subject are ingested. Any normal personal/work email is immediately ignored and never saved to D1.
-            When you <strong>reply to that thread</strong> (<code>Re: [TMS-NEW-JO] ...</code>), it strips SOLAS/signature boilerplate &amp; quoted history, patches only changed fields, and flashes <code>OLD → NEW</code> diff badges live.
-          </p>
+        <div class="setup-block">
+          <label>Zoho Mail Settings → Integrations → Developer Space → Outgoing Webhooks</label>
+          <ul class="clean-list">
+            <li>Entity: <strong>Mail</strong></li>
+            <li>Condition: <strong>Subject contains <code>TMS-NEW-JO</code></strong></li>
+            <li><strong>Limited Data List:</strong> Unchecked</li>
+          </ul>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- SIMULATED WHATSAPP NOTIFICATION TOAST -->
-  <div class="wa-toast" id="waToast">
-    <div class="wa-header">
-      <div class="wa-header-left">
-        <span class="wa-dot"></span>
-        <span>WhatsApp Ops Bot · LionPort Alerts</span>
-      </div>
-      <button class="wa-close" id="waClose" title="Dismiss">×</button>
-    </div>
-    <div class="wa-body">
-      <div class="wa-bubble">
-        <div class="wa-bubble-title" id="waTitle">New Job Draft Ready</div>
-        <div id="waMessage"></div>
-        <div class="wa-actions" id="waActions"></div>
-        <div class="wa-bubble-meta" id="waTime">18:25 ✓✓</div>
-      </div>
-    </div>
-  </div>
-
-  <script src="scenarios.js"></script>
   <script src="parser.js"></script>
   <script src="app.js"></script>
 </body>
