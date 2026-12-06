@@ -41,149 +41,236 @@ function validateContainerNo(code) {
 }
 
 // =========================================================================
-// 6. REAL CLIENT-SIDE PDF & RAW TEXT PARSER (SG CONTAINER TRUCKING)
+// 2. SIGNATURE / SOLAS / COVID BOILERPLATE STRIPPER
+// =========================================================================
+function stripEmailBoilerplate(rawText) {
+  const lines = (rawText || '').replace(/\r/g, '\n').split('\n');
+  const kept = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (
+      /^\*\*Do state the Actual Cargo Marks/i.test(t) ||
+      /^Due to current situation of COVID/i.test(t) ||
+      /^IMPORTANT MESSAGE$/i.test(t) ||
+      /^With effect 1st July 2016, SOLAS/i.test(t) ||
+      /^\*?All and any business undertaken by/i.test(t) ||
+      /^(Best Regards|Warm Regards|Kind Regards|Regards,|Cheers,|Yours faithfully)/i.test(t) ||
+      /^(Reg Add|Mailing Add)\s*:/i.test(t)
+    ) {
+      break;
+    }
+    kept.push(line);
+  }
+  return kept.join('\n').trim();
+}
+
+// =========================================================================
+// 6. REAL CLIENT-SIDE PDF & EMAIL PARSER (SG CONTAINER TRUCKING + TRADENET)
 // =========================================================================
 function parseSgTruckingText(rawText) {
-  const text = (rawText || '').replace(/\r/g, '\n');
-  const upper = text.toUpperCase();
+  const fullText = (rawText || '').replace(/\r/g, '\n');
+  const text = stripEmailBoilerplate(fullText) || fullText;
+  const upperFull = fullText.toUpperCase();
   const result = {};
 
-  // Container No (4 letters + 7 digits)
-  const contMatch = upper.match(/\b([A-Z]{4})[\s-]?(\d{7})\b/);
-  if (contMatch) {
-    const code = contMatch[1] + contMatch[2];
-    const v = validateContainerNo(code);
+  const permitMatch = fullText.match(/PERMIT\s*NO\.?\s*[:;]\s*([A-Z0-9]{8,14})/i)
+    || upperFull.match(/\b(IG[0-9][A-Z0-9]{7,10})\b/);
+  result.permitNo = permitMatch ? { val: permitMatch[1].toUpperCase(), conf: 99 } : { val: '', conf: 0 };
+
+  const tnContMatch = fullText.match(/\d+\)\s*([A-Z]{4}\d{7})\s+FCL\s+(20|40)\s+\d+\s+([A-Z0-9]{4,14})/i);
+  const slashContMatch = fullText.match(/\b([A-Z]{4}\d{7})\s*\/\s*([A-Z0-9]{5,15})\b/i);
+  const allConts = [...upperFull.matchAll(/\b([A-Z]{4})[\s-]?(\d{7})\b/g)].map(m => m[1] + m[2]);
+  const uniqueConts = [...new Set(allConts)];
+
+  let chosenCont = '';
+  let contNote = '';
+  if (tnContMatch) {
+    chosenCont = tnContMatch[1].toUpperCase();
+  } else if (slashContMatch && !/^(20|40)(GP|HC|RF|OT|FT|HR)$/i.test(slashContMatch[2])) {
+    chosenCont = slashContMatch[1].toUpperCase();
+  } else if (uniqueConts.length > 0) {
+    const validOne = uniqueConts.find(c => validateContainerNo(c).state === 'valid');
+    chosenCont = validOne || uniqueConts[0];
+    if (uniqueConts.length > 1 && validOne && uniqueConts[0] !== validOne) {
+      contNote = `Subject had ${uniqueConts[0]} (invalid ISO), auto-selected valid ${validOne}`;
+    }
+  }
+
+  if (chosenCont) {
+    const v = validateContainerNo(chosenCont);
     result.containerNo = {
-      val: code,
-      conf: v.state === 'valid' ? 99 : 55,
-      review: v.state !== 'valid'
+      val: chosenCont,
+      conf: v.state === 'valid' ? 99 : 52,
+      review: v.state !== 'valid',
+      note: contNote || undefined
     };
   } else {
     result.containerNo = { val: '', conf: 0, review: true };
   }
 
-  // Size / Type
   let sizeType = '';
-  if (/\b40\s*['"]?\s*(HC|HQ|HIGH\s*CUBE)\b/i.test(text)) sizeType = '40HC';
-  else if (/\b40\s*['"]?\s*(RF|REEFER)\b/i.test(text)) sizeType = '40RF';
-  else if (/\b20\s*['"]?\s*(OT|OPEN\s*TOP)\b/i.test(text)) sizeType = '20OT';
-  else if (/\b40\s*['"]?\s*(GP|FT|DC|STD)?\b/i.test(text)) sizeType = '40GP';
-  else if (/\b20\s*['"]?\s*(GP|FT|DC|STD)?\b/i.test(text)) sizeType = '20GP';
-  result.sizeType = sizeType ? { val: sizeType, conf: 97 } : { val: '', conf: 40, review: true };
+  if (/\b40\s*['’"]?\s*(?:REEFER|RF|HR)\b/i.test(fullText)) sizeType = '40RF';
+  else if (/\b40\s*['’"]?\s*(?:HC|HQ|HIGH\s*CUBE)\b/i.test(fullText)) sizeType = '40HC';
+  else if (/\b20\s*['’"]?\s*(?:OT|OPEN\s*TOP)\b/i.test(fullText)) sizeType = '20OT';
+  else if (tnContMatch && tnContMatch[2] === '20') sizeType = '20GP';
+  else if (tnContMatch && tnContMatch[2] === '40') sizeType = '40GP';
+  else if (/\b40\s*['’"]?\s*(?:GP|FT|DC|STD)\b/i.test(fullText)) sizeType = '40GP';
+  else if (/\b20\s*['’"]?\s*(?:GP|FT|DC|STD)\b/i.test(fullText)) sizeType = '20GP';
+  result.sizeType = sizeType ? { val: sizeType, conf: 98 } : { val: '', conf: 45, review: true };
 
-  // Job Type
+  let sealVal = '';
+  if (tnContMatch) sealVal = tnContMatch[3].toUpperCase();
+  else if (slashContMatch && !/^(20|40)(GP|HC|RF|OT|FT|HR|REEFER)$/i.test(slashContMatch[2])) sealVal = slashContMatch[2].toUpperCase();
+  else {
+    const sealMatch = fullText.match(/Seal\s*(?:No\.?|#)?\s*[:\-]?\s*([A-Z0-9-]{5,15})/i);
+    if (sealMatch) sealVal = sealMatch[1].toUpperCase();
+  }
+  result.sealNo = sealVal ? { val: sealVal, conf: 96 } : { val: '', conf: 0 };
+
   let jobType = '';
   if (/\b(export|stuffing|cro|empty\s*pickup)\b/i.test(text)) jobType = 'Export Stuffing';
-  else if (/\b(import|unstuff|delivery\s*order|laden)\b/i.test(text)) jobType = 'Import Laden';
+  else if (/\b(import|in-payment\s*permit|incoming\s*fcl|unstuff|delivery\s*order|laden|trucking\s*instruction\s*\(import\))\b/i.test(fullText)) jobType = 'Import Laden';
   else if (/\b(shift|transfer)\b/i.test(text)) jobType = 'Shifting / Transfer';
   else if (/\b(repo|reposition)\b/i.test(text)) jobType = 'Empty Repo';
   else jobType = 'Import Laden';
-  result.jobType = { val: jobType, conf: 92 };
+  result.jobType = { val: jobType, conf: 95 };
 
-  // B/L or Booking
-  const blMatch = text.match(/(?:B\/L|BL|Booking)\s*(?:No\.?|Number|#|:)?\s*[:#-]?\s*([A-Z0-9-]{6,20})/i);
-  result.blNumber = blMatch ? { val: blMatch[1].toUpperCase(), conf: 96 } : { val: '', conf: 0 };
+  const blMatch = fullText.match(/(?:OBL\/MAWB\s*NO|MBL\s*NO|HBL\s*NO|B\/L\s*NO\.?|BL\s*NO\.?|Booking\s*No\.?)\s*[:\-]\s*([A-Z0-9\/-]{6,26})/i)
+    || fullText.match(/(?:B\/L|BL|Booking)\s*(?:No\.?|#)?\s*[:#-]?\s*([A-Z0-9-]{6,22})/i);
+  result.blNumber = blMatch ? { val: blMatch[1].trim().toUpperCase(), conf: 97 } : { val: '', conf: 0 };
 
-  // DO / CRO Ref
-  const doMatch = text.match(/(?:DO\s*Ref(?:erence)?|CRO\s*(?:No|Ref)?)\s*[:#-]?\s*([A-Z0-9-]{5,22})/i);
-  result.doRef = doMatch ? { val: doMatch[1].toUpperCase(), conf: 95 } : { val: '', conf: 0 };
+  const doMatch = fullText.match(/(?:JOB\s*NO\.?|DO\s*Ref(?:erence)?|DO\s*No\.?|CRO\s*(?:No\.?|Ref)?)\s*[:;#-]\s*([A-Z0-9-]{3,22})/i)
+    || fullText.match(/\bJOB\s*NO\.?\s+([A-Z0-9-]{3,22})\b/i);
+  result.doRef = doMatch ? { val: doMatch[1].toUpperCase(), conf: 96 } : { val: '', conf: 0 };
 
-  // Vessel / Voyage
-  const vesselMatch = text.match(/(?:Vessel(?:\s*\/\s*Voyage)?|Vsl)\s*[:\-]\s*([^\n,|]+)/i);
-  result.vesselVoyage = vesselMatch ? { val: vesselMatch[1].trim(), conf: 94 } : { val: '', conf: 0 };
+  let vesselVoy = '';
+  const tnVessel = fullText.match(/IN\s*TRANSPORT\s*IDENTIFIER\s*[:\-]\s*([^\n]+)/i);
+  const tnVoy = fullText.match(/CONVEYANCE\s*REFERENCE\s*NO\s*[:\-]\s*([A-Z0-9-]+)/i);
+  const tiVessel = fullText.match(/^VESSEL\s*[:\-]\s*([^\n]+)/im);
+  const tiVoy = fullText.match(/^VOYAGE\s*[:\-]\s*([^\n]+)/im);
+  const inlineVessel = fullText.match(/(?:Vessel(?:\s*\/\s*Voyage)?|Vsl)\s*[:\-]\s*([^\n,|]+)/i);
+  if (tnVessel) {
+    vesselVoy = tnVessel[1].trim() + (tnVoy ? ` / ${tnVoy[1].trim()}` : '');
+  } else if (tiVessel && tiVoy) {
+    vesselVoy = `${tiVessel[1].trim()} / ${tiVoy[1].trim()}`;
+  } else if (inlineVessel) {
+    vesselVoy = inlineVessel[1].trim();
+  }
+  result.vesselVoyage = vesselVoy ? { val: vesselVoy, conf: 96 } : { val: '', conf: 0 };
 
-  // Customer / Forwarder
-  const custMatch = text.match(/(?:Customer|Forwarder|Shipper|Consignee)(?:\s*\/\s*Forwarder)?\s*[:\-]\s*([^\n]+)/i);
-  let customerVal = custMatch ? custMatch[1].trim() : '';
+  const etaMatch = fullText.match(/(?:ETA\s*(?:SIN(?:GAPORE)?)?|ARRIVAL\s*DATE)\s*[:\-]?\s*(\d{1,2}[\/\.-]\d{1,2}[\/\.-]\d{2,4}|\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}(?:\s+\d{2,4})?|\d{1,2}\/[A-Za-z]{3}\/\d{2,4})/i);
+  result.etaDate = etaMatch ? { val: etaMatch[1].trim(), conf: 96 } : { val: '', conf: 0 };
+
+  const custMatch = fullText.match(/(?:NAME\s*OF\s*COMPANY|IMPORTER|Customer|Forwarder|Consignee)(?:\s*\/\s*Forwarder)?\s*[:\-]\s*([^\n]+)/i);
+  let customerVal = custMatch ? custMatch[1].replace(/\([0-9A-Z]{9,10}\)/g, '').trim() : '';
   if (!customerVal) {
-    const pteMatch = text.match(/([A-Z][A-Za-z0-9 &.-]{2,40}\s+PTE\.?\s*LTD\.?)/i);
+    const pteMatch = fullText.match(/([A-Z][A-Za-z0-9 &().-]{2,45}\s+PTE\.?\s*LTD\.?)/i);
     if (pteMatch) customerVal = pteMatch[1].trim();
   }
-  result.customer = customerVal ? { val: customerVal, conf: 93 } : { val: 'Extracted Customer (Verify)', conf: 65, review: true };
+  result.customer = customerVal ? { val: customerVal, conf: 94 } : { val: 'Verify Customer', conf: 60, review: true };
 
-  // Seal No
-  const sealMatch = text.match(/Seal\s*(?:No\.?|#)?\s*[:\-]?\s*([A-Z0-9-]{5,15})/i);
-  result.sealNo = sealMatch ? { val: sealMatch[1].toUpperCase(), conf: 95 } : { val: '', conf: 0 };
-
-  // Weight kg / MT
-  const wtKg = text.match(/(?:Gross\s*Weight|Weight|VGM|Wt)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(kg|kgs|mt|ton)/i)
-    || text.match(/\b(\d{1,2},?\d{3})\s*(kg|kgs)\b/i);
-  if (wtKg) {
-    let num = parseFloat(wtKg[1].replace(/,/g, ''));
-    if (/mt|ton/i.test(wtKg[2])) num = Math.round(num * 1000);
-    result.weightKg = { val: String(Math.round(num)), conf: 95 };
+  const tneMatch = fullText.match(/(?:TOTAL\s*GROSS\s*WT\/UNIT|GROSS\s*WEIGHT|WEIGHT|VGM)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(?:\/\s*)?(TNE|MT|TON|KG|KGS)/i)
+    || fullText.match(/\b(\d{1,2},?\d{3}(?:\.\d+)?)\s*(KG|KGS)\b/i);
+  if (tneMatch) {
+    let num = parseFloat(tneMatch[1].replace(/,/g, ''));
+    if (/TNE|MT|TON/i.test(tneMatch[2])) num = Math.round(num * 1000);
+    result.weightKg = { val: String(Math.round(num)), conf: 97 };
   } else {
     result.weightKg = { val: '', conf: 0 };
   }
 
-  // SG Postal Code (6 digits, requiring word boundary before Singapore / SG / S)
-  const postalMatch = text.match(/\b(?:Singapore|S\'pore|SG|S)\s*[-#:]?\s*([0-8]\d{5})\b/i) || text.match(/\b([0-8]\d{5})\b/);
-  result.postalCode = postalMatch ? { val: postalMatch[1], conf: 98 } : { val: '', conf: 40, review: true };
-
-  // Pickup Terminal / Location
   let pickup = '';
-  const pickLine = text.match(/(?:Pickup(?:\s*Terminal|\s*Location)?|Collection|From)\s*[:\-]\s*([^\n]+)/i);
+  const pickLine = fullText.match(/(?:PLACE\s*OF\s*RELEASE|COLLECT\s*FROM|Pickup(?:\s*Terminal|\s*Location)?|Collection)\s*[:\-]\s*([^\n]+)/i);
   if (pickLine) pickup = pickLine[1].trim();
-  else if (/tuas\s*(mega\s*)?port/i.test(text)) pickup = 'PSA Tuas Mega Port';
-  else if (/pasir\s*panjang|\bppt\b/i.test(text)) pickup = 'PSA Pasir Panjang Terminal (PPT)';
-  else if (/jurong\s*port/i.test(text)) pickup = 'Jurong Port';
-  result.pickupLocation = pickup ? { val: pickup, conf: 95 } : { val: '', conf: 40, review: true };
+  else if (/tuas\s*(mega\s*)?port/i.test(fullText)) pickup = 'PSA Tuas Mega Port';
+  else if (/pasir\s*panjang\s*ftz|\bppz\b|pasir\s*panjang\s*terminal|\bppt\b/i.test(fullText)) pickup = 'PSA Pasir Panjang FTZ (PPZ)';
+  else if (/jurong\s*port/i.test(fullText)) pickup = 'Jurong Port';
+  result.pickupLocation = pickup ? { val: pickup, conf: 96 } : { val: '', conf: 45, review: true };
 
-  // Delivery Address
   let addr = '';
-  const addrLine = text.match(/(?:Delivery\s*Address|Deliver\s*to|Stuffing\s*(?:Site|Address)|Warehouse)\s*[:\-]\s*([^\n]+)/i);
-  if (addrLine) {
-    addr = addrLine[1].replace(/,?\s*(?:Singapore|SG|S)\s*\d{6}.*$/i, '').trim();
-  } else {
-    const roadMatch = text.match(/\b(\d{1,4}\s+[A-Z][a-zA-Z\s]+(?:Road|Rd|Ave|Avenue|Street|St|Crescent|Cres|Sector|Lane|Drive|Dr|Link|Way|View|Walk|Loop|South|North|Tuas|Benoi|Pioneer|Penjuru|Banyan)[^\n,]*)/i);
-    if (roadMatch) addr = roadMatch[1].replace(/\s*(?:Singapore|SG|S)\s*\d{6}.*$/i, '').trim();
+  let deliveryPostal = '';
+  const delBlockMatch = text.match(/(?:^|\n)\s*(?:DELIVERY\s*TO|DELIVERY\s*ADDRESS|DELIVER\s*TO|STUFFING\s*(?:SITE|ADDRESS))\s*[:\-]?\s*\n?([\s\S]{8,220}?)(?=\n\s*(?:Tel|HP|PIC|INSTRUCTIONS|DELIVERY\s*DATE|PERMIT|OPENING|Pls|Please|Empty|Remarks|$))/i);
+  if (delBlockMatch) {
+    const block = delBlockMatch[1].trim();
+    const pInBlock = block.match(/\b(?:Singapore|S\'pore|SG|S)\s*[-#:]?\s*([0-8]\d{5})\b/i) || block.match(/\b([0-8]\d{5})\b/);
+    if (pInBlock) deliveryPostal = pInBlock[1];
+    addr = block
+      .split('\n')
+      .map(l => l.trim())
+      .filter(l => l && !/^(Tel|HP|Fax|PIC|OPENING|TRUCKING)\b/i.test(l))
+      .join(', ')
+      .replace(/,?\s*(?:Singapore|SG|S)\s*[0-8]\d{5}.*$/i, '')
+      .trim();
   }
-  result.deliveryAddress = addr ? { val: addr, conf: 94 } : { val: '', conf: 45, review: true };
+  if (!addr) {
+    const roadMatch = text.match(/\b(\d{1,4}[A-Z]?\s+[A-Z][a-zA-Z\s]+(?:Road|Rd|Ave|Avenue|Street|St|Crescent|Cres|Sector|Lane|Drive|Dr|Link|Way|View|Walk|Loop|South|North|Tuas|Benoi|Pioneer|Penjuru|Banyan)[^\n]*)/i);
+    if (roadMatch) addr = roadMatch[1].replace(/,?\s*(?:Singapore|SG|S)\s*\d{6}.*$/i, '').trim();
+  }
+  if (!deliveryPostal) {
+    const pMatch = text.match(/\b(?:Singapore|S\'pore|SG|S)\s*[-#:]?\s*([0-8]\d{5})\b/i);
+    if (pMatch) deliveryPostal = pMatch[1];
+  }
+  result.deliveryAddress = addr ? { val: addr, conf: 95 } : { val: '', conf: 45, review: true };
+  result.postalCode = deliveryPostal ? { val: deliveryPostal, conf: 98 } : { val: '', conf: 40, review: true };
 
-  // Depot
   let depot = '';
-  const depotLine = text.match(/(?:Empty\s*Return(?:\s*Depot)?|Return\s*Depot|Depot)\s*[:\-]\s*([^\n]+)/i);
+  const depotLine = fullText.match(/(?:EMPTY\s*RETURN(?:\s*DEPOT)?|RETURN\s*DEPOT|FOR\s*RETURN\s*OF\s*EMPTY\s*CNTR[,\s]*PLS\s*CTC)\s*[:\-]\s*([^\n]+)/i);
   if (depotLine) depot = depotLine[1].trim();
-  else if (/cogent/i.test(text)) depot = 'Cogent Container Depot';
-  else if (/eng\s*kong/i.test(text)) depot = 'Eng Kong Container Depot';
-  else if (/wing\s*seng/i.test(text)) depot = 'Wing Seng Container Depot';
-  else if (/allied/i.test(text)) depot = 'Allied Container Depot';
-  result.depot = depot ? { val: depot, conf: 94 } : { val: '', conf: 0 };
+  else if (/cogent/i.test(fullText)) depot = 'Cogent Container Depot';
+  else if (/eng\s*kong/i.test(fullText)) depot = 'Eng Kong Container Depot';
+  else if (/wing\s*seng/i.test(fullText)) depot = 'Wing Seng Container Depot';
+  else if (/allied/i.test(fullText)) depot = 'Allied Container Depot';
+  result.depot = depot ? { val: depot, conf: 95 } : { val: '', conf: 0 };
 
-  // Date
-  const dateMatch = text.match(/(?:Delivery\s*Date|Requested\s*(?:Delivery\s*)?Date|Date)\s*[:\-]\s*(\d{1,2}\s+[A-Za-z]{3,9}\s+\d{2,4}|\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4})/i)
-    || text.match(/\b(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+20\d{2})\b/i);
-  if (dateMatch) {
-    result.requestedDate = { val: dateMatch[1].trim(), conf: 95 };
+  const eitherDate = text.match(/either\s+(\d{1,2}(?:st|nd|rd|th)?\s+or\s+\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9})/i);
+  const delDateMatch = text.match(/(?:delivery\s+on|Requested\s*(?:Delivery\s*)?Date|Delivery\s*Date)\s*[:\-]?\s*(\d{1,2}(?:st|nd|rd|th)?\s+[A-Za-z]{3,9}(?:\s+\d{2,4})?(?:\s*\([A-Za-z]+\))?|\d{1,2}[\/-]\d{1,2}(?:[\/-]\d{2,4})?(?:\s*\([A-Za-z]+\))?)/i);
+  if (eitherDate) {
+    result.requestedDate = { val: eitherDate[1].trim(), conf: 72, review: true };
+  } else if (delDateMatch) {
+    result.requestedDate = { val: delDateMatch[1].trim(), conf: 96 };
   } else if (/\b(tmr|tomorrow)\b/i.test(text)) {
     result.requestedDate = { val: '07 Dec 2026 (Tomorrow)', conf: 88 };
   } else {
     result.requestedDate = { val: '', conf: 40, review: true };
   }
 
-  // Time Slot
   const slotMatch = text.match(/(?:Time\s*Slot|Window|Slot)\s*[:\-]\s*([^\n]+)/i)
+    || text.match(/(MORNING\s+\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?(?:[^\n]*TRUCK\s*OUT[^\n]*)?)/i)
     || text.match(/\b(\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[-–to]+\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?)\b/i)
     || text.match(/\b(0?\d00|1\d00|2\d00)\s*(?:hrs?)?\b/i);
-  result.timeSlot = slotMatch ? { val: slotMatch[1].trim(), conf: 93 } : { val: '', conf: 40, review: true, note: 'Time slot not found in document' };
+  if (slotMatch) {
+    const sv = slotMatch[1].trim();
+    result.timeSlot = /tbc|pending/i.test(sv)
+      ? { val: '', conf: 35, review: true, note: 'Time slot TBC' }
+      : { val: sv, conf: 94 };
+  } else if (/truck\s*out\s*(?:on\s*the\s*)?same\s*day/i.test(text)) {
+    result.timeSlot = { val: 'Same-day truck out (confirm exact time)', conf: 74, review: true, note: 'Same-day truck out requested — confirm slot with customer' };
+  } else {
+    result.timeSlot = { val: '', conf: 40, review: true, note: 'Time slot not found in document' };
+  }
 
-  // Remarks
-  const remMatch = text.match(/(?:Remarks|Special\s*Instructions|Notes)\s*[:\-]\s*([^\n]+(?:\n[^\n]+)?)/i);
-  result.remarks = remMatch ? { val: remMatch[1].replace(/\n/g, ' ').trim(), conf: 94 } : { val: text.trim().slice(0, 140), conf: 85 };
+  const remMatch = text.match(/(?:INSTRUCTIONS|Remarks|Special\s*Instructions|Notes)\s*[:\-]\s*([^\n]+(?:\n[^\n]+)?)/i);
+  if (remMatch) {
+    result.remarks = { val: remMatch[1].replace(/\s+/g, ' ').trim(), conf: 95 };
+  } else {
+    const callLine = text.match(/(Pls\s*call[^\n]+|Please\s*arrange[^\n]+)/i);
+    result.remarks = callLine
+      ? { val: callLine[1].trim(), conf: 92 }
+      : { val: text.trim().slice(0, 150), conf: 82 };
+  }
 
-  // Special SG Operational Flags
   const flags = [];
-  if (/jurong\s*island|\bji\s*pass\b|banyan/i.test(text)) flags.push('jiPass');
-  if (/\bdg\b|dangerous\s*goods|flammable|class\s*[1-9]|un\s*\d{4}/i.test(text)) flags.push('dgCargo');
-  if (/genset|reefer|40rf|coldroom|-\d+\s*°?c/i.test(text)) flags.push('reefer');
-  if (/live\s*(?:un)?stuff/i.test(text)) flags.push('liveUnstuff');
-  if (/overweight|\boog\b|out\s*of\s*gauge/i.test(text) || (result.weightKg.val && parseInt(result.weightKg.val, 10) >= 26000)) flags.push('overweight');
+  if (/jurong\s*island|\bji\s*pass\b|banyan/i.test(fullText)) flags.push('jiPass');
+  if (/\bdg\b|dangerous\s*goods|flammable|class\s*[1-9]|un\s*\d{4}/i.test(fullText)) flags.push('dgCargo');
+  if (/genset|reefer|40rf|40['’]?\s*hr\b|coldroom|coldbest|frozen|-\d{1,2}\s*(?:°\s*c|deg\s*c|c)\b/i.test(fullText)) flags.push('reefer');
+  if (/live\s*(?:un)?stuff|truck\s*out\s*(?:on\s*the\s*)?same\s*day|unload\s*within\s*\d+\s*mins/i.test(fullText)) flags.push('liveUnstuff');
+  if (/\bP1\b.*(?:CUSTOMS|CHECKPOINT|SCANNING)|\bA01\b.*SFA|SFA\s*\(SEAFOOD\)/i.test(fullText)) flags.push('customsP1');
+  if (/overweight|\boog\b|out\s*of\s*gauge/i.test(fullText) || (result.weightKg.val && parseInt(result.weightKg.val, 10) >= 26000)) flags.push('overweight');
   result.flags = flags;
 
   return result;
 }
 
-// Pure-JS PDF text extraction fallback (handles uncompressed & FlateDecode streams even offline!)
 async function extractPdfTextOffline(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
   const latin1 = new TextDecoder('latin1').decode(bytes);
