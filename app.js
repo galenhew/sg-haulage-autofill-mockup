@@ -457,7 +457,7 @@ $('btnSubmitJob').addEventListener('click', async () => {
 $('btnClearForm').addEventListener('click', clearFormState);
 
 // =========================================================================
-// LIVE ZOHO INBOX + POLLING
+// LIVE INBOX + POLLING
 // =========================================================================
 function renderLiveJobList() {
   const list = $('liveJobList');
@@ -604,7 +604,7 @@ function selectLiveJob(jobId, isPatch = false, changedOverride = null) {
   const job = liveJobs.find(j => j.id === jobId);
   if (!job) return;
   activeLiveJobId = job.id;
-  activeSourceLabel = `Zoho (${job.fromName})`;
+  activeSourceLabel = `Email (${job.fromName})`;
   $('activeSourceText').textContent = activeSourceLabel;
 
   renderLiveJobList();
@@ -686,24 +686,6 @@ async function pollLiveJobs(autoSwitch = true) {
     $('liveSyncText').textContent = 'Offline';
   }
 }
-
-// =========================================================================
-// EMAIL SETUP MODAL
-// =========================================================================
-$('btnOpenZohoModal').addEventListener('click', () => $('zohoModal').classList.add('open'));
-$('btnCloseZohoModal').addEventListener('click', () => $('zohoModal').classList.remove('open'));
-$('zohoModal').addEventListener('click', (e) => { if (e.target === $('zohoModal')) $('zohoModal').classList.remove('open'); });
-
-$('zohoTokenInput').addEventListener('input', () => {
-  const tok = $('zohoTokenInput').value.trim() || 'YOUR_TOKEN';
-  $('webhookEndpointDisplay').textContent = `https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/postmark-inbound?token=${tok}`;
-});
-
-$('btnCopyWebhook').addEventListener('click', () => {
-  navigator.clipboard?.writeText($('webhookEndpointDisplay').textContent);
-  $('btnCopyWebhook').textContent = 'Copied';
-  setTimeout(() => { $('btnCopyWebhook').textContent = 'Copy'; }, 1200);
-});
 
 // INIT: Start clean, poll live D1 inbox
 pollLiveJobs(false);

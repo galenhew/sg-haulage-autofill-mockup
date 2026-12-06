@@ -18,7 +18,6 @@
       </span>
     </div>
     <div class="topbar-actions">
-      <button class="btn btn-ghost btn-sm" id="btnOpenZohoModal" type="button">Email Setup</button>
       <button class="btn btn-ghost btn-sm" id="btnClearForm" type="button">Clear Form</button>
     </div>
   </header>
@@ -32,7 +31,7 @@
         <button class="tab-btn" data-tab="paste">Paste</button>
       </div>
 
-      <!-- LIVE ZOHO INBOX -->
+      <!-- LIVE INBOX -->
       <div class="tab-pane active" id="tab-live">
         <div class="email-list" id="liveJobList"></div>
         <div class="pane-body" id="liveThreadViewer">
@@ -243,36 +242,6 @@
       </div>
     </div>
   </section>
-
-  <!-- EMAIL SETUP MODAL -->
-  <div class="modal-backdrop" id="zohoModal">
-    <div class="modal-card">
-      <div class="panel-head">
-        <h2>Inbound Email Setup</h2>
-        <button class="btn btn-ghost btn-sm" id="btnCloseZohoModal" type="button">Close</button>
-      </div>
-      <div class="modal-body">
-        <div class="setup-block">
-          <label>Postmark Inbound Webhook URL</label>
-          <div class="code-row">
-            <code id="webhookEndpointDisplay">https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/postmark-inbound?token=YOUR_TOKEN</code>
-            <button class="btn btn-ghost btn-sm" id="btnCopyWebhook" type="button">Copy</button>
-          </div>
-          <div class="test-row">
-            <input type="password" id="zohoTokenInput" placeholder="Paste webhook token to fill URL above" />
-          </div>
-        </div>
-        <div class="setup-block">
-          <label>Zoho Mail Filter (auto-forwards emails + PDFs)</label>
-          <ul class="clean-list">
-            <li>Condition: <strong>Subject contains <code>TMS-NEW-JO</code></strong></li>
-            <li>Action: <strong>Forward to</strong> your Postmark <code>@inbound.postmarkapp.com</code> address</li>
-            <li>Worker runs <strong>Llama 3.3 AI + ISO 6346</strong> extraction and stores PDFs for inline preview.</li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  </div>
 
   <!-- PDF PREVIEW MODAL -->
   <div class="modal-backdrop" id="pdfPreviewModal">
