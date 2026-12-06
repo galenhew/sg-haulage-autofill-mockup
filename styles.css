@@ -79,7 +79,11 @@ body {
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-ghost { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 .btn-ghost:hover { background: var(--subtle); }
+.btn-danger-ghost { background: var(--surface); color: var(--red); border-color: #fecaca; }
+.btn-danger-ghost:hover { background: #fef2f2; border-color: var(--red); }
+.btn-danger-solid { background: var(--red); color: #fff; border-color: var(--red); }
 .btn-sm { padding: 5px 9px; font-size: 12px; }
+.action-group { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
 
 /* Layout */
 .workspace {

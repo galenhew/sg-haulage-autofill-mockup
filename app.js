@@ -1,7 +1,8 @@
-// Minimalist LionPort TMS — Live Inbound Email + Workers AI + PDF Preview + ISO 6346
+// Minimalist LionPort TMS — Live Inbound Email + Workers AI + PDF Preview + Archive
 
 let activeLiveJobId = null;
 let lastRenderedThreadKey = '';
+let lastRenderedArchiveKey = '';
 let activeSourceLabel = '';
 let submittedJobs = [];
 let liveJobs = [];
@@ -457,16 +458,25 @@ $('btnSubmitJob').addEventListener('click', async () => {
 $('btnClearForm').addEventListener('click', clearFormState);
 
 // =========================================================================
-// LIVE INBOX + POLLING
+// LIVE INBOX + ARCHIVE + POLLING
 // =========================================================================
+function getActiveInboxJobs() {
+  return liveJobs.filter(j => !j.archived);
+}
+
+function getArchivedJobs() {
+  return liveJobs.filter(j => j.archived);
+}
+
 function renderLiveJobList() {
   const list = $('liveJobList');
-  $('liveCount').textContent = liveJobs.length;
-  if (liveJobs.length === 0) {
+  const active = getActiveInboxJobs();
+  $('liveCount').textContent = active.length;
+  if (active.length === 0) {
     list.innerHTML = '';
     return;
   }
-  list.innerHTML = liveJobs.map(j => {
+  list.innerHTML = active.map(j => {
     const diffs = Object.keys(j.diffs || {}).length;
     return `
       <div class="email-item ${j.id === activeLiveJobId ? 'active' : ''}" data-live-id="${j.id}">
@@ -485,6 +495,84 @@ function renderLiveJobList() {
 
   list.querySelectorAll('.email-item[data-live-id]').forEach(el => {
     el.addEventListener('click', () => selectLiveJob(el.dataset.liveId, false));
+  });
+}
+
+function renderArchiveTable(force = false) {
+  const archived = getArchivedJobs();
+  $('archiveCountBadge').textContent = archived.length;
+  const tbody = $('archiveBody');
+  if (!tbody) return;
+  const archiveKey = archived.map(j => `${j.id}:${j.version}`).join(',');
+  if (!force && archiveKey === lastRenderedArchiveKey) return;
+  lastRenderedArchiveKey = archiveKey;
+  if (archived.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No archived emails.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = archived.map(j => {
+    const f = j.fields || {};
+    const cont = f.containerNo?.val || j.containerNo || '—';
+    const sz = f.sizeType?.val || '';
+    const permit = f.permitNo?.val || '—';
+    const addr = f.deliveryAddress?.val || '—';
+    const postal = f.postalCode?.val ? ` (${f.postalCode.val})` : '';
+    return `
+      <tr>
+        <td>
+          <div style="font-weight:600;">${escapeHtml(j.subject)}</div>
+          <div style="font-size:11px; color:var(--muted);">${escapeHtml(j.fromName)} &lt;${escapeHtml(j.fromEmail)}&gt;</div>
+        </td>
+        <td class="mono-cell">${escapeHtml(cont)} ${sz ? `<span class="tag">${escapeHtml(sz)}</span>` : ''}</td>
+        <td class="mono-cell">${escapeHtml(permit)}</td>
+        <td>${escapeHtml(addr)}${escapeHtml(postal)}</td>
+        <td class="mono-cell" style="color:var(--muted); font-weight:400;">${escapeHtml(j.timeDisplay)}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <div class="action-group">
+            <button type="button" class="btn btn-ghost btn-sm" data-restore-id="${j.id}">Restore</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" data-perma-del-id="${j.id}">Delete</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  tbody.querySelectorAll('[data-restore-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.restoreId;
+      btn.disabled = true;
+      await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(id)}/unarchive`, { method: 'POST' });
+      await pollLiveJobs(false);
+      switchTab('live');
+      selectLiveJob(id, false);
+    });
+  });
+
+  tbody.querySelectorAll('[data-perma-del-id]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.permaDelId;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm Delete';
+        btn.className = 'btn btn-danger-solid btn-sm';
+        setTimeout(() => {
+          if (btn.isConnected && btn.dataset.armed === '1') {
+            btn.dataset.armed = '0';
+            btn.textContent = 'Delete';
+            btn.className = 'btn btn-danger-ghost btn-sm';
+          }
+        }, 3500);
+        return;
+      }
+      btn.disabled = true;
+      await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      seenLiveVersions.delete(id);
+      if (activeLiveJobId === id) {
+        activeLiveJobId = null;
+        clearFormState();
+      }
+      await pollLiveJobs(false);
+    });
   });
 }
 
@@ -511,7 +599,7 @@ function renderLiveThreadViewer(job) {
         <h3>${escapeHtml(job.subject)}</h3>
         <div class="thread-sub">${escapeHtml(job.fromName)} &lt;${escapeHtml(job.fromEmail)}&gt; · v${job.version}</div>
       </div>
-      <button class="btn btn-ghost btn-sm" id="btnDeleteLiveJob" type="button">Delete</button>
+      <button class="btn btn-ghost btn-sm" id="btnArchiveLiveJob" type="button">Archive</button>
     </div>
 
     ${msgs.map((m, idx) => {
@@ -587,12 +675,14 @@ function renderLiveThreadViewer(job) {
     }
   });
 
-  $('btnDeleteLiveJob')?.addEventListener('click', async () => {
-    await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' });
+  $('btnArchiveLiveJob')?.addEventListener('click', async () => {
+    const btn = $('btnArchiveLiveJob');
+    btn.disabled = true;
+    await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(job.id)}/archive`, { method: 'POST' });
     activeLiveJobId = null;
-    seenLiveVersions.delete(job.id);
     await pollLiveJobs(false);
-    if (liveJobs.length > 0) selectLiveJob(liveJobs[0].id, false);
+    const active = getActiveInboxJobs();
+    if (active.length > 0) selectLiveJob(active[0].id, false);
     else {
       renderLiveThreadViewer(null);
       clearFormState();
@@ -629,13 +719,14 @@ async function pollLiveJobs(autoSwitch = true) {
     const data = await res.json();
     const incoming = data.jobs || [];
 
+    const activeIncoming = incoming.filter(j => !j.archived);
     $('liveSyncPill').classList.remove('offline');
-    $('liveSyncText').textContent = `Live · ${incoming.length}`;
+    $('liveSyncText').textContent = `Live · ${activeIncoming.length}`;
 
     let updatedJob = null;
     for (const j of incoming) {
       const prev = seenLiveVersions.get(j.id);
-      if (livePollInitialized && (prev === undefined || j.version > prev)) {
+      if (livePollInitialized && !j.archived && (prev === undefined || j.version > prev)) {
         updatedJob = j;
       }
       seenLiveVersions.set(j.id, j.version);
@@ -643,6 +734,7 @@ async function pollLiveJobs(autoSwitch = true) {
 
     liveJobs = incoming;
     renderLiveJobList();
+    renderArchiveTable();
 
     for (const j of incoming) {
       if (j.status === 'dispatched' && !submittedJobs.some(s => s.jobId === j.jobCode)) {
@@ -666,7 +758,8 @@ async function pollLiveJobs(autoSwitch = true) {
 
     if (!livePollInitialized) {
       livePollInitialized = true;
-      if (liveJobs.length > 0) selectLiveJob(liveJobs[0].id, false);
+      const active = getActiveInboxJobs();
+      if (active.length > 0) selectLiveJob(active[0].id, false);
       else renderLiveThreadViewer(null);
       return;
     }
@@ -675,7 +768,7 @@ async function pollLiveJobs(autoSwitch = true) {
       switchTab('live');
       selectLiveJob(updatedJob.id, true);
     } else if (activeLiveJobId) {
-      const active = liveJobs.find(j => j.id === activeLiveJobId);
+      const active = getActiveInboxJobs().find(j => j.id === activeLiveJobId);
       if (active) {
         const key = `${active.id}:v${active.version}:${(active.messages || []).length}`;
         if (key !== lastRenderedThreadKey) renderLiveThreadViewer(active);
