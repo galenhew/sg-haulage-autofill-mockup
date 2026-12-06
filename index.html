@@ -19,16 +19,23 @@
       </div>
     </div>
     <div class="topbar-right">
+      <div class="live-pill" id="liveSyncPill" title="Polling Cloudflare D1 every 2.5s for incoming Zoho Mail webhooks">
+        <span class="live-dot"></span>
+        <span id="liveSyncText">Live Zoho Sync</span>
+      </div>
       <div class="metric-pill">
         <span>Jobs Submitted: <strong id="statJobs">0</strong></span>
         <span>·</span>
         <span>Est. Time Saved: <strong id="statTime">0m 00s</strong></span>
       </div>
+      <button class="btn btn-outline-light" id="btnOpenZohoModal" title="View live webhook URL and Zoho Mail setup guide">
+        ⚡ Connect Zoho Mail
+      </button>
       <button class="btn btn-outline-light" id="btnSimulateEmail" title="Simulate a new incoming email from a freight forwarder">
-        📩 Simulate Incoming Email
+        📩 Simulate Email
       </button>
       <button class="btn btn-primary" id="btnJumpDrop">
-        📄 Drop PDF / Paste
+        📄 Drop PDF
       </button>
     </div>
   </header>
@@ -62,9 +69,30 @@
       </div>
 
       <div class="tabs">
-        <button class="tab-btn active" data-tab="gmail">✉️ Ops Gmail (<span id="inboxCount">3</span>)</button>
-        <button class="tab-btn" data-tab="pdf">📄 Drop PDF / File</button>
-        <button class="tab-btn" data-tab="paste">💬 Paste Email / WhatsApp</button>
+        <button class="tab-btn" data-tab="live">🟢 Live Zoho (<span id="liveCount">0</span>)</button>
+        <button class="tab-btn active" data-tab="gmail">✉️ Demo Inbox (<span id="inboxCount">3</span>)</button>
+        <button class="tab-btn" data-tab="pdf">📄 Drop PDF</button>
+        <button class="tab-btn" data-tab="paste">💬 Paste Chat</button>
+      </div>
+
+      <!-- TAB 0: LIVE ZOHO MAIL INBOX (REAL CLOUDFLARE D1 + WEBHOOK) -->
+      <div class="tab-pane" id="tab-live">
+        <div class="live-toolbar">
+          <span style="font-size:11.5px; color:var(--text-muted);">Auto-syncs every 2.5s · Patches fields live on email replies</span>
+          <div style="display:flex; gap:6px;">
+            <button class="btn btn-ghost btn-sm" id="btnRefreshLive" type="button">↻ Sync Now</button>
+            <button class="btn btn-primary btn-sm" id="btnOpenZohoModal2" type="button">⚡ Setup Zoho</button>
+          </div>
+        </div>
+        <div class="email-list" id="liveJobList"></div>
+        <div class="email-viewer" id="liveThreadViewer">
+          <div class="live-empty-box">
+            <div style="font-size:26px; margin-bottom:6px;">📡</div>
+            <h4>Listening for Live Zoho Mail Webhooks…</h4>
+            <p>Send a real email to your Zoho Mail (or reply to an existing thread) and this form will auto-fill and patch changed fields live with zero refresh.</p>
+            <button class="btn btn-primary btn-sm" id="btnOpenZohoModal3" type="button">⚡ Connect Zoho Mail (2-min setup)</button>
+          </div>
+        </div>
       </div>
 
       <!-- TAB 1: GMAIL INBOX -->
@@ -294,6 +322,65 @@
       </div>
     </div>
   </section>
+
+  <!-- ZOHO MAIL LIVE WEBHOOK SETUP MODAL -->
+  <div class="modal-backdrop" id="zohoModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>⚡ Live Zoho Mail → Web Form Integration</h3>
+          <div style="font-size:12px; color:var(--text-subtle);">Real Cloudflare Worker + D1 backend · Supports initial emails &amp; ongoing reply threads</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnCloseZohoModal" type="button">✕ Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="setup-step">
+          <div class="setup-step-title">1. Your Live Webhook Endpoint</div>
+          <div class="code-copy-row">
+            <code id="webhookEndpointDisplay">https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN</code>
+            <button class="btn btn-ghost btn-sm" id="btnCopyWebhook" type="button">Copy</button>
+          </div>
+          <div style="margin-top:8px; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="password" id="zohoTokenInput" placeholder="Paste your webhook token here to test from browser..." style="flex:1; min-width:220px; padding:6px 10px; border:1px solid var(--border-strong); border-radius:6px; font-family:var(--mono); font-size:12px;" />
+            <button class="btn btn-primary btn-sm" id="btnTestWebhookPush" type="button">🚀 Send Live Test Email</button>
+          </div>
+          <div id="testPushStatus" style="font-size:11.5px; margin-top:6px; color:var(--text-muted);"></div>
+        </div>
+
+        <div class="setup-step">
+          <div class="setup-step-title">2A. Zoho Flow (No-Code — Recommended, 2 mins)</div>
+          <ol class="setup-list">
+            <li>Open <strong>Zoho Flow</strong> → Create Flow → Trigger: <strong>Zoho Mail → New Email</strong> (filter by subject/folder if desired).</li>
+            <li>Add Action: <strong>Webhook → POST</strong> to your Webhook URL above.</li>
+            <li>Payload Type: <code>application/json</code> with fields: <code>from</code>, <code>subject</code>, <code>body</code> (HTML or Plain Text), <code>threadId</code>.</li>
+          </ol>
+        </div>
+
+        <div class="setup-step">
+          <div class="setup-step-title">2B. Zoho Mail Filter + Deluge Custom Function (Native, Free)</div>
+          <pre class="code-block" id="delugeSnippet">response = invokeurl
+[
+  url: "https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN"
+  type: POST
+  parameters: {
+    "from": fromAddress,
+    "subject": subject,
+    "body": content,
+    "threadId": messageId
+  }
+];</pre>
+        </div>
+
+        <div class="setup-step" style="margin-bottom:0;">
+          <div class="setup-step-title">3. How Live Thread Updates Work</div>
+          <p style="margin:0; font-size:12px; color:var(--text-muted);">
+            Send Email #1 (e.g. <em>"Import 40HC MSCU4829104 Tuas Port to 15 Tuas South Ave 3 S637363, date 07 Dec, time TBC"</em>).
+            Then <strong>reply to that same email</strong> with <em>"Push to 09 Dec 14:00-16:00, seal SL99102, need JI pass"</em> — the Worker strips quoted reply history, matches the thread automatically, patches only the changed fields, and flashes <code>OLD → NEW</code> diff badges live on screen.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- SIMULATED WHATSAPP NOTIFICATION TOAST -->
   <div class="wa-toast" id="waToast">
