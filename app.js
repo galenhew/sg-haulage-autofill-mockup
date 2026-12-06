@@ -18,7 +18,7 @@ const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:
   : 'https://sg-haulage-autofill-mockup.poinapot.workers.dev';
 
 const FIELD_IDS = [
-  'jobType', 'customer', 'blNumber', 'doRef', 'vesselVoyage',
+  'jobType', 'customer', 'blNumber', 'doRef', 'permitNo', 'etaDate', 'vesselVoyage',
   'containerNo', 'sizeType', 'sealNo', 'weightKg',
   'pickupLocation', 'deliveryAddress', 'postalCode', 'depot',
   'requestedDate', 'timeSlot', 'remarks'
@@ -411,7 +411,7 @@ async function handleUploadedFile(file) {
     statusArea.innerHTML = `
       <div class="ocr-fallback-banner">
         <strong>📷 Scanned / Image-Only PDF Detected (${file.name})</strong><br/>
-        This PDF has no selectable text layer. In production, <strong>Vision OCR (Gemini / Document AI)</strong> reads scanned Delivery Orders and WhatsApp photos directly.
+        This PDF has no selectable text layer. In production, <strong>Vision OCR (Gemini / Document AI)</strong> reads scanned Delivery Orders, Trucking Instructions, and TradeNet Permits directly.
         <div style="margin-top:8px;">
           <button class="btn btn-amber btn-sm" id="btnSimOcr" type="button">✨ Simulate Vision OCR Extraction</button>
         </div>
@@ -442,7 +442,7 @@ async function handleUploadedFile(file) {
   const reviewNeeded = Object.values(parsed).some(v => v && v.review);
   runAnimatedFill(parsed, {
     title: reviewNeeded ? '⚠️ PDF Parsed — Quick Check Needed' : '📄 PDF Extracted & Auto-Filled',
-    text: `File: ${file.name}\nContainer: ${parsed.containerNo.val || 'Not found'} (${parsed.sizeType.val || '?'})\nPostal: ${parsed.postalCode.val || 'Check'} · Depot: ${parsed.depot.val || 'Check'}`,
+    text: `File: ${file.name}\nContainer: ${parsed.containerNo.val || 'Not found'} (${parsed.sizeType.val || '?'})\nPermit: ${parsed.permitNo?.val || '—'} · Postal: ${parsed.postalCode.val || 'Check'}`,
     focusField: reviewNeeded ? 'containerNo' : null
   });
 }
@@ -466,74 +466,35 @@ dz.addEventListener('drop', (e) => {
 });
 
 function getSamplePdfText() {
-  return `EVERBRIGHT FREIGHT LOGISTICS PTE LTD
-CONTAINER DELIVERY ORDER / HAULAGE INSTRUCTION
-DO Reference: DO-SG-2026-88412        Date: 06 Dec 2026
-Job Type: Import Laden (FCL)
-Customer / Forwarder: Everbright Freight Logistics Pte Ltd
-B/L No: EGLV1426904812
-Vessel / Voyage: EVER APEX / 0418W
-Container No: EMCU6120989
-Size / Type: 40HC
-Seal No: EM8829410
-Gross Weight: 21,450 kg
-Pickup Terminal: PSA Tuas Mega Port (T1)
-Delivery Address: 22 Pioneer Crescent, #02-05 West Park BizCentral, Singapore 628556
-Requested Delivery Date: 08 Dec 2026
-Requested Time Slot: 10:00 - 12:00
-Empty Return Depot: Eng Kong Container Depot (Tuas)
-Remarks: Live unstuffing (2 hrs free time). Call Warehouse PIC Mr Tan (+65 9812 4430) 30 mins prior.`;
+  return `BRIGHTWELL GLOBAL FORWARDING PTE LTD
+TRUCKING INSTRUCTION (IMPORT)
+JOB NO. : SI26120418-00
+VESSEL : TRITON MAERSK
+VOYAGE : 648S
+ETA SINGAPORE : 08/Dec/2026
+B/L NO : HA26SIN0814A/0814B
+GROSS WEIGHT : 20,950.00 KG
+NO. OF PKGS : 1 X 40 REEFER CONTAINER
+CONTAINER NO. : MNBU4182993/MLVN4091822
+COLLECT FROM : PSA PASIR PANJANG FTZ (PPZ)
+DELIVERY TO : HSL SEAFOOD GLOBAL @ COLDBEST TUAS LINK
+21 TUAS LINK 2, SINGAPORE 638562
+INSTRUCTIONS : PLS ARRANGE DELIVERY ON 09/12 (WED) MORNING 8.30-9.00 AM AND TRUCK OUT ON THE SAME DAY BY 2PM.
+PERMIT NO. : IG6G284190K (A01 SFA SEAFOOD / P1 CUSTOMS CHECKPOINT)
+EMPTY RETURN : MCC TRANSPORT DEPOT`;
 }
 
-function buildMinimalPdfBlob(lines) {
-  const esc = s => s.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-  let y = 770;
-  const cmds = ['BT'];
-  lines.forEach((line, idx) => {
-    const font = idx < 2 ? 'F2' : 'F1';
-    const size = idx === 0 ? 14 : (idx === 1 ? 12 : 10);
-    cmds.push(`/${font} ${size} Tf`);
-    cmds.push(`1 0 0 1 50 ${y} Tm`);
-    cmds.push(`(${esc(line)}) Tj`);
-    y -= (idx < 2 ? 22 : 18);
+if ($('btnDownloadSamplePdf')) {
+  $('btnDownloadSamplePdf').addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.location.href = 'sample-tradenet-permit.pdf';
   });
-  cmds.push('ET');
-  const stream = cmds.join('\n') + '\n';
-  const objs = [
-    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n',
-    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-    `6 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}endstream\nendobj\n`
-  ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = [0];
-  objs.forEach(o => { offsets.push(pdf.length); pdf += o; });
-  const xref = pdf.length;
-  pdf += `xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
-  for (let i = 1; i < offsets.length; i++) {
-    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
-  }
-  pdf += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new Blob([pdf], { type: 'application/pdf' });
 }
-
-$('btnDownloadSamplePdf').addEventListener('click', (e) => {
-  e.stopPropagation();
-  const blob = buildMinimalPdfBlob(getSamplePdfText().split('\n'));
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'sample-sg-delivery-order.pdf';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
 
 $('btnLoadSampleWA').addEventListener('click', () => {
   $('pasteInput').value = `Boss tmr 09:00 - 11:00 urgent 1x40HC CMAU8192049 import from PSA Pasir Panjang Terminal to 8 Benoi Sector Singapore 629843.
 Customer: Straits Hardware Trading Pte Ltd
-B/L: CMASG992014 | Vessel: CMA CGM THALASSA / 044E | Seal: CM77102
+Permit No: IG6C441092S | B/L: CMASG992014 | Vessel: CMA CGM THALASSA / 044E | Seal: CM77102
 Gross weight 19,800 kg. Empty return Wing Seng Container Depot.
 Remarks: Live unstuffing, driver call Ah Seng 9123 4567 at security post.`;
 });
@@ -624,7 +585,8 @@ function updateMetricsAndQueue() {
     jiPass: '<span class="badge badge-amber">JI Pass</span>',
     dgCargo: '<span class="badge badge-red">DG</span>',
     reefer: '<span class="badge badge-blue">Reefer</span>',
-    liveUnstuff: '<span class="badge badge-teal">Live</span>',
+    liveUnstuff: '<span class="badge badge-teal">Same-Day/Live</span>',
+    customsP1: '<span class="badge badge-amber">P1/SFA</span>',
     overweight: '<span class="badge badge-amber">OOG/OW</span>'
   };
   tbody.innerHTML = submittedJobs.map(j => `
@@ -820,12 +782,12 @@ function renderLiveThreadViewer(job) {
       <div style="font-size:11.5px; font-weight:700; color:var(--brand-dark); margin-bottom:5px;">
         💬 Test Live Follow-Up Reply (or reply directly in Zoho Mail)
       </div>
-      <textarea id="liveReplyInput" placeholder="e.g. Sorry vessel delayed, push delivery to 09 Dec 14:00-16:00, seal SL994120, driver must have JI pass"></textarea>
+      <textarea id="liveReplyInput" placeholder="e.g. Attached Permit No: IG6C048912T, Seal No: 048291, push delivery to 09 Dec 14:00-16:00, P1 Customs checkpoint"></textarea>
       <div class="reply-composer-actions">
         <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Attached Permit No: IG6C048912T. Container 01) DFSU3184923 FCL 20 003 048291. P1 Customs checkpoint.">+ Permit &amp; Seal</button>
           <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Vessel delayed, push delivery to 09 Dec 2026, time slot 14:00 - 16:00">↻ Push Date/Slot</button>
-          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Confirmed Seal No: SL994120. Driver must have valid Jurong Island Pass & live unstuffing.">+ Seal &amp; JI Pass</button>
-          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Change empty return depot to Eng Kong Container Depot (Tuas).">↻ Change Depot</button>
+          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Driver must have valid Jurong Island Pass & live unstuffing. Empty return Eng Kong Depot.">+ JI Pass / Depot</button>
         </div>
         <button class="btn btn-primary btn-sm" id="btnSendLiveReply" type="button">Send Reply → Patch Form</button>
       </div>
@@ -1023,8 +985,7 @@ $('zohoTokenInput').addEventListener('input', () => {
     parameters: {
       "from": fromAddress,
       "subject": subject,
-      "body": content,
-      "threadId": messageId
+      "body": content
     }
   ];
 }`;
@@ -1049,9 +1010,10 @@ $('btnTestWebhookPush').addEventListener('click', async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        from: 'Pacific Freight SG <ops@pacificfreight.com.sg>',
-        subject: '[TMS-NEW-JO] Import 40HC MSCU4829104 Tuas Port',
-        body: 'Hi Ops, Import Laden 1x40HC MSCU4829104, B/L MEDUSG998811, Vessel MSC GULSUN / 418E, Gross Weight 21,500 kg. Pickup PSA Tuas Mega Port (T1), Deliver to 15 Tuas South Ave 3, Singapore 637363. Date: 08 Dec 2026. Time Slot: TBC. Empty return Cogent Depot.',
+        fromAddress: 'suresh@harbourwayfnt.com',
+        sender: 'Harbourway Freight & Trade',
+        subject: '[TMS-NEW-JO] JOB NO 4088 - DFSU3184923 - ONE HORIZON 012E',
+        html: '<p>Hi Philip, We have one incoming FCL, current ETA 08/12/2026. Job No: 4088. Arrange delivery to my customer place either 19th or 20th Dec and truck out on the same day. Pls call my customer at least 1 hr before reaching, they will unload within 15 mins.</p><p>Delivery to<br>Veralink (S) Pte Ltd<br>108G PASIR PANJANG ROAD<br>#03-14 CITILINK WAREHOUSE COMPLEX<br>SINGAPORE 118535<br>Tel: 6370 1122</p><p>Best Regards<br>Suresh Nair<br>Reg Add: 50 Paya Lebar Road, Singapore 409050</p>',
         channel: 'Zoho Mail'
       })
     });
