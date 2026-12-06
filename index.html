@@ -92,7 +92,13 @@
           <h2>Job Order</h2>
           <span class="tag" id="draftBadge">Empty</span>
         </div>
-        <span class="head-status" id="formStatusText"></span>
+        <div class="panel-head-right">
+          <div class="pending-actions" id="pendingActionsBar" style="display:none;">
+            <button class="btn btn-primary btn-sm" id="btnApplyAllDiffs" type="button">Apply All</button>
+            <button class="btn btn-ghost btn-sm" id="btnDismissAllDiffs" type="button">Dismiss</button>
+          </div>
+          <span class="head-status" id="formStatusText"></span>
+        </div>
       </div>
 
       <form class="form-body" id="jobForm" autocomplete="off">

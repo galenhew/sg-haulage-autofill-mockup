@@ -1,4 +1,4 @@
-// Minimalist LionPort TMS — Live Inbound Email + Workers AI + PDF Preview + Archive
+// Minimalist LionPort TMS — Live Inbound Email + Workers AI + Human-in-the-Loop Updates
 
 let activeLiveJobId = null;
 let lastRenderedThreadKey = '';
@@ -10,6 +10,7 @@ let seenLiveVersions = new Map();
 let livePollInitialized = false;
 let forceSubmitConfirm = false;
 let activeFlags = new Set();
+let pendingLocalDiffs = {};
 
 const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:')
   ? ''
@@ -42,26 +43,115 @@ function switchTab(name) {
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
 // =========================================================================
-// FORM STATE, DIFFS & VALIDATION
+// FORM STATE, PENDING PER-FIELD UPDATES & VALIDATION
 // =========================================================================
 function clearFieldDiffs() {
+  pendingLocalDiffs = {};
   document.querySelectorAll('#jobForm .field').forEach(f => f.classList.remove('field-updated'));
   document.querySelectorAll('#jobForm .diff-pill').forEach(el => el.remove());
+  updatePendingActionsBar();
+}
+
+function updatePendingActionsBar() {
+  const count = Object.keys(pendingLocalDiffs || {}).length;
+  const bar = $('pendingActionsBar');
+  if (!bar) return;
+  if (count > 0) {
+    bar.style.display = 'inline-flex';
+    $('btnApplyAllDiffs').textContent = count > 1 ? `Apply All (${count})` : 'Apply Update';
+  } else {
+    bar.style.display = 'none';
+  }
+}
+
+async function resolvePendingDiff(action, field = '') {
+  if (activeLiveJobId) {
+    const res = await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(activeLiveJobId)}/apply-updates`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action, field })
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.job) {
+        seenLiveVersions.set(data.job.id, data.job.version);
+        await pollLiveJobs(false);
+        selectLiveJob(data.job.id, false);
+        $('formStatusText').textContent = action.startsWith('apply') ? 'Updated' : 'Dismissed';
+      }
+    }
+    return;
+  }
+
+  // Local-only mode (Drop PDF merge onto a non-live form)
+  const applyLocalOne = (fid) => {
+    const d = pendingLocalDiffs[fid];
+    if (!d) return;
+    if (fid === 'flags') {
+      (d.addedFlags || []).forEach(f => activeFlags.add(f));
+      renderFlags();
+    } else {
+      const el = $('f-' + fid);
+      if (el) el.value = d.newVal;
+    }
+    delete pendingLocalDiffs[fid];
+  };
+
+  if (action === 'apply' && field) applyLocalOne(field);
+  else if (action === 'dismiss' && field) delete pendingLocalDiffs[field];
+  else if (action === 'apply_all') Object.keys(pendingLocalDiffs).forEach(applyLocalOne);
+  else if (action === 'dismiss_all') pendingLocalDiffs = {};
+
+  applyFieldDiffs({ ...pendingLocalDiffs });
+  runLiveValidators();
+  updateStatusHeader();
 }
 
 function applyFieldDiffs(diffs) {
-  clearFieldDiffs();
-  if (!diffs || typeof diffs !== 'object') return;
-  Object.entries(diffs).forEach(([fid, d]) => {
+  document.querySelectorAll('#jobForm .field').forEach(f => f.classList.remove('field-updated'));
+  document.querySelectorAll('#jobForm .diff-pill').forEach(el => el.remove());
+  pendingLocalDiffs = (diffs && typeof diffs === 'object') ? { ...diffs } : {};
+
+  Object.entries(pendingLocalDiffs).forEach(([fid, d]) => {
     const wrap = document.querySelector(`#jobForm .field[data-field="${fid}"]`);
     if (!wrap || !d) return;
     wrap.classList.add('field-updated');
     const pill = document.createElement('div');
     pill.className = 'diff-pill';
-    pill.textContent = `${d.oldVal || '—'} → ${d.newVal}`;
+
+    const txt = document.createElement('span');
+    txt.className = 'diff-pill-text';
+    txt.textContent = `Proposed: ${d.newVal}`;
+
+    const btns = document.createElement('span');
+    btns.className = 'diff-pill-btns';
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'diff-btn';
+    applyBtn.textContent = 'Apply';
+    applyBtn.addEventListener('click', () => resolvePendingDiff('apply', fid));
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'diff-btn-dismiss';
+    dismissBtn.textContent = '✕';
+    dismissBtn.title = 'Dismiss suggestion';
+    dismissBtn.addEventListener('click', () => resolvePendingDiff('dismiss', fid));
+
+    btns.appendChild(applyBtn);
+    btns.appendChild(dismissBtn);
+    pill.appendChild(txt);
+    pill.appendChild(btns);
     wrap.appendChild(pill);
   });
+
+  updatePendingActionsBar();
+  updateStatusHeader();
 }
+
+$('btnApplyAllDiffs')?.addEventListener('click', () => resolvePendingDiff('apply_all'));
+$('btnDismissAllDiffs')?.addEventListener('click', () => resolvePendingDiff('dismiss_all'));
 
 function renderFlags() {
   document.querySelectorAll('.flag-pill').forEach(p => {
@@ -116,11 +206,9 @@ function populateForm(data, { merge = false } = {}) {
       if (!item || !item.val) return;
       const prev = el.value.trim();
       if (prev !== item.val) {
-        el.value = item.val;
-        mergeDiffs[fid] = { oldVal: prev || '—', newVal: item.val };
+        // Stage as per-field suggestion instead of overwriting silently
+        mergeDiffs[fid] = { oldVal: prev || '', newVal: item.val };
       }
-      wrap.classList.remove('needs-review');
-      if (item.review) wrap.classList.add('needs-review');
     } else {
       el.value = item?.val || '';
       wrap.classList.remove('needs-review');
@@ -138,8 +226,11 @@ function populateForm(data, { merge = false } = {}) {
   }
 
   if (merge) {
-    (data.flags || []).forEach(f => activeFlags.add(f));
-    if (Object.keys(mergeDiffs).length) applyFieldDiffs(mergeDiffs);
+    const newFlags = (data.flags || []).filter(f => !activeFlags.has(f));
+    if (newFlags.length) {
+      mergeDiffs.flags = { oldVal: '', newVal: `+ ${newFlags.join(', ')}`, addedFlags: newFlags };
+    }
+    if (Object.keys(mergeDiffs).length) applyFieldDiffs({ ...pendingLocalDiffs, ...mergeDiffs });
   } else {
     activeFlags = new Set(data.flags || []);
   }
@@ -201,15 +292,19 @@ function runLiveValidators() {
 
 function updateStatusHeader() {
   const flagged = document.querySelectorAll('#jobForm .field.needs-review').length;
+  const pendingCount = Object.keys(pendingLocalDiffs || {}).length;
   const hasAny = FIELD_IDS.some(id => $('f-' + id).value.trim() !== '');
   const badge = $('draftBadge');
-  if (!hasAny) {
+  if (!hasAny && pendingCount === 0) {
     badge.textContent = 'Empty';
     badge.className = 'tag';
     $('formStatusText').textContent = '';
     return;
   }
-  if (flagged > 0) {
+  if (pendingCount > 0) {
+    badge.textContent = `${pendingCount} update${pendingCount > 1 ? 's' : ''}`;
+    badge.className = 'tag tag-info';
+  } else if (flagged > 0) {
     badge.textContent = `${flagged} to check`;
     badge.className = 'tag tag-warn';
   } else {
@@ -331,7 +426,7 @@ async function handleUploadedFile(file) {
   }
   $('activeSourceText').textContent = activeSourceLabel;
   populateForm(parsed, { merge: shouldMerge });
-  $('formStatusText').textContent = shouldMerge ? `Merged ${file.name} (${engine === 'workers-ai' ? 'AI' : 'Regex'})` : `Parsed ${file.name} (${engine === 'workers-ai' ? 'AI' : 'Regex'})`;
+  $('formStatusText').textContent = shouldMerge ? `Proposed updates from ${file.name}` : `Parsed ${file.name} (${engine === 'workers-ai' ? 'AI' : 'Regex'})`;
 }
 
 $('btnPreviewDroppedPdf')?.addEventListener('click', () => {
@@ -406,10 +501,13 @@ $('btnSubmitJob').addEventListener('click', async () => {
   if (!cont) return;
 
   const flagged = document.querySelectorAll('#jobForm .field.needs-review');
-  if (flagged.length > 0 && !forceSubmitConfirm) {
+  const pendingCount = Object.keys(pendingLocalDiffs || {}).length;
+  if ((flagged.length > 0 || pendingCount > 0) && !forceSubmitConfirm) {
     forceSubmitConfirm = true;
-    flagged[0].querySelector('input,select,textarea')?.focus();
-    $('formStatusText').textContent = 'Review highlighted fields, or click Approve again to confirm.';
+    if (flagged.length > 0) flagged[0].querySelector('input,select,textarea')?.focus();
+    $('formStatusText').textContent = pendingCount > 0
+      ? 'Apply or dismiss pending updates, or click Approve again.'
+      : 'Review highlighted fields, or click Approve again to confirm.';
     return;
   }
 
@@ -482,9 +580,11 @@ function renderLiveJobList() {
       <div class="email-item ${j.id === activeLiveJobId ? 'active' : ''}" data-live-id="${j.id}">
         <div class="email-from">
           <span>${escapeHtml(j.fromName)}</span>
-          ${j.status === 'dispatched'
-            ? `<span class="tag tag-ok">${escapeHtml(j.jobCode || 'Dispatched')}</span>`
-            : (diffs > 0 ? `<span class="tag tag-info">v${j.version}</span>` : `<span class="tag">${(j.messages || []).length} msg</span>`)}
+          ${diffs > 0
+            ? `<span class="tag tag-warn">${diffs} update${diffs > 1 ? 's' : ''}</span>`
+            : (j.status === 'dispatched'
+              ? `<span class="tag tag-ok">${escapeHtml(j.jobCode || 'Dispatched')}</span>`
+              : `<span class="tag">${(j.messages || []).length} msg</span>`)}
         </div>
         <div class="email-time">${escapeHtml(j.timeDisplay)}</div>
         <div class="email-subject">${escapeHtml(j.subject)}</div>
@@ -636,7 +736,7 @@ function renderLiveThreadViewer(job) {
     }).join('')}
 
     <div class="reply-box">
-      <textarea id="liveReplyInput" placeholder="Send follow-up reply to patch this job..."></textarea>
+      <textarea id="liveReplyInput" placeholder="Send follow-up reply to propose updates..."></textarea>
       <div class="row-end" style="margin-top:6px;">
         <button class="btn btn-primary btn-sm" id="btnSendLiveReply" type="button">Send Reply</button>
       </div>
@@ -704,7 +804,7 @@ function selectLiveJob(jobId, isPatch = false, changedOverride = null) {
 
   const changed = changedOverride || Object.keys(job.diffs || {});
   if (isPatch && changed.length > 0) {
-    $('formStatusText').textContent = `Updated: ${changed.join(', ')}`;
+    $('formStatusText').textContent = `${changed.length} proposed update${changed.length > 1 ? 's' : ''}`;
   } else if (isPatch) {
     $('formStatusText').textContent = `Received from ${job.fromName}`;
   } else {
