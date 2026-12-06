@@ -150,7 +150,8 @@ function parseSgTruckingText(rawText) {
   const tiVoy = fullText.match(/^VOYAGE\s*[:\-]\s*([^\n]+)/im);
   const inlineVessel = fullText.match(/(?:Vessel(?:\s*\/\s*Voyage)?|Vsl)\s*[:\-]\s*([^\n,|]+)/i);
   if (tnVessel) {
-    vesselVoy = tnVessel[1].trim() + (tnVoy ? ` / ${tnVoy[1].trim()}` : '');
+    const cleanV = tnVessel[1].replace(/^PORT\s*OF\s*LOADING[^:]*:\s*/i, '').trim();
+    vesselVoy = cleanV + (tnVoy ? ` / ${tnVoy[1].trim()}` : '');
   } else if (tiVessel && tiVoy) {
     vesselVoy = `${tiVessel[1].trim()} / ${tiVoy[1].trim()}`;
   } else if (inlineVessel) {
@@ -181,10 +182,12 @@ function parseSgTruckingText(rawText) {
 
   let pickup = '';
   const pickLine = fullText.match(/(?:PLACE\s*OF\s*RELEASE|COLLECT\s*FROM|Pickup(?:\s*Terminal|\s*Location)?|Collection)\s*[:\-]\s*([^\n]+)/i);
-  if (pickLine) pickup = pickLine[1].trim();
-  else if (/tuas\s*(mega\s*)?port/i.test(fullText)) pickup = 'PSA Tuas Mega Port';
-  else if (/pasir\s*panjang\s*ftz|\bppz\b|pasir\s*panjang\s*terminal|\bppt\b/i.test(fullText)) pickup = 'PSA Pasir Panjang FTZ (PPZ)';
-  else if (/jurong\s*port/i.test(fullText)) pickup = 'Jurong Port';
+  if (pickLine && !/PLACE\s*OF\s*RECEIPT/i.test(pickLine[1])) pickup = pickLine[1].trim();
+  if (!pickup) {
+    if (/pasir\s*panjang\s*ftz|\bppz\b|pasir\s*panjang\s*terminal|\bppt\b/i.test(fullText)) pickup = 'PSA Pasir Panjang FTZ (PPZ)';
+    else if (/tuas\s*(mega\s*)?port/i.test(fullText)) pickup = 'PSA Tuas Mega Port';
+    else if (/jurong\s*port/i.test(fullText)) pickup = 'Jurong Port';
+  }
   result.pickupLocation = pickup ? { val: pickup, conf: 96 } : { val: '', conf: 45, review: true };
 
   let addr = '';
@@ -203,7 +206,7 @@ function parseSgTruckingText(rawText) {
       .trim();
   }
   if (!addr) {
-    const roadMatch = text.match(/\b(\d{1,4}[A-Z]?\s+[A-Z][a-zA-Z\s]+(?:Road|Rd|Ave|Avenue|Street|St|Crescent|Cres|Sector|Lane|Drive|Dr|Link|Way|View|Walk|Loop|South|North|Tuas|Benoi|Pioneer|Penjuru|Banyan)[^\n]*)/i);
+    const roadMatch = text.match(/\b(\d{1,4}[A-Z]? [A-Z][a-zA-Z ]+(?:Road|Rd|Ave|Avenue|Street|St|Crescent|Cres|Sector|Lane|Drive|Dr|Link|Way|View|Walk|Loop)\b[^\n]*)/i);
     if (roadMatch) addr = roadMatch[1].replace(/,?\s*(?:Singapore|SG|S)\s*\d{6}.*$/i, '').trim();
   }
   if (!deliveryPostal) {
@@ -237,16 +240,16 @@ function parseSgTruckingText(rawText) {
   const slotMatch = text.match(/(?:Time\s*Slot|Window|Slot)\s*[:\-]\s*([^\n]+)/i)
     || text.match(/(MORNING\s+\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}(?:[:.]\d{2})?\s*(?:AM|PM)?(?:[^\n]*TRUCK\s*OUT[^\n]*)?)/i)
     || text.match(/\b(\d{1,2}[:.]\d{2}\s*(?:am|pm)?\s*[-–to]+\s*\d{1,2}[:.]\d{2}\s*(?:am|pm)?)\b/i)
-    || text.match(/\b(0?\d00|1\d00|2\d00)\s*(?:hrs?)?\b/i);
+    || text.match(/(?<![.\d])\b(0[6-9]00|1\d00|2[0-3]00)\s*(?:hrs?)?\b/i);
   if (slotMatch) {
     const sv = slotMatch[1].trim();
     result.timeSlot = /tbc|pending/i.test(sv)
       ? { val: '', conf: 35, review: true, note: 'Time slot TBC' }
       : { val: sv, conf: 94 };
   } else if (/truck\s*out\s*(?:on\s*the\s*)?same\s*day/i.test(text)) {
-    result.timeSlot = { val: 'Same-day truck out (confirm exact time)', conf: 74, review: true, note: 'Same-day truck out requested — confirm slot with customer' };
+    result.timeSlot = { val: 'Same-day truck out (confirm exact time)', conf: 74, review: true, note: 'Same-day truck out requested' };
   } else {
-    result.timeSlot = { val: '', conf: 40, review: true, note: 'Time slot not found in document' };
+    result.timeSlot = { val: '', conf: 40, review: true, note: 'Time slot not found' };
   }
 
   const remMatch = text.match(/(?:INSTRUCTIONS|Remarks|Special\s*Instructions|Notes)\s*[:\-]\s*([^\n]+(?:\n[^\n]+)?)/i);
@@ -338,7 +341,7 @@ async function extractTextFromPdfFile(file) {
         fullText += pageText + '\n';
       }
       if (fullText.trim().length > 10) {
-        return { text: fullText.trim(), method: 'PDF.js Extractor' };
+        return { text: fullText.trim(), method: 'PDF.js' };
       }
     } catch (err) {
       console.warn('PDF.js fallback to offline parser:', err);
@@ -346,5 +349,5 @@ async function extractTextFromPdfFile(file) {
   }
 
   const offlineText = await extractPdfTextOffline(arrayBuffer);
-  return { text: offlineText, method: 'Built-in Local PDF Parser' };
+  return { text: offlineText, method: 'Local PDF' };
 }
