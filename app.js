@@ -2,12 +2,20 @@
 // 3. STATE & DOM HELPERS
 // =========================================================================
 let activeEmailId = null;
+let activeLiveJobId = null;
 let activeSourceLabel = 'Gmail';
 let currentAttachmentName = 'pending.pdf';
 let submittedJobs = [];
+let liveJobs = [];
+let seenLiveVersions = new Map();
+let livePollInitialized = false;
 let forceSubmitConfirm = false;
 let simulatedAdded = false;
 let activeFlags = new Set();
+
+const API_BASE = (location.protocol === 'http:' || location.protocol === 'https:')
+  ? ''
+  : 'https://sg-haulage-autofill-mockup.poinapot.workers.dev';
 
 const FIELD_IDS = [
   'jobType', 'customer', 'blNumber', 'doRef', 'vesselVoyage',
@@ -33,7 +41,12 @@ function setPipelineStep(stepNum) {
 function switchTab(tabName) {
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tabName));
-  const labels = { gmail: 'Gmail Auto-Watch', pdf: 'PDF / File Dropzone', paste: 'WhatsApp / Raw Text' };
+  const labels = {
+    live: 'Live Zoho Webhook',
+    gmail: 'Demo Gmail Inbox',
+    pdf: 'PDF / File Dropzone',
+    paste: 'WhatsApp / Raw Text'
+  };
   $('sourceModeBadge').textContent = labels[tabName] || 'Intake';
 }
 
@@ -91,7 +104,6 @@ function renderEmailViewer(em) {
     ${attHtml}
   `;
 
-  // Clicking any <mark> focuses the corresponding form field
   viewer.querySelectorAll('mark[data-field]').forEach(mk => {
     mk.addEventListener('click', () => {
       const f = $('f-' + mk.dataset.field);
@@ -107,9 +119,11 @@ function selectEmail(id) {
   const em = EMAIL_SCENARIOS.find(e => e.id === id);
   if (!em) return;
   activeEmailId = id;
+  activeLiveJobId = null;
   em.unread = false;
   activeSourceLabel = `Gmail (${em.fromName})`;
   currentAttachmentName = em.attachmentName || `${(em.extracted.blNumber?.val || 'email')}.pdf`;
+  clearFieldDiffs();
   renderEmailList();
   renderEmailViewer(em);
   runAnimatedFill(em.extracted, em.waAlert);
@@ -118,8 +132,29 @@ function selectEmail(id) {
 // =========================================================================
 // 5. ANIMATED EXTRACTION & FORM POPULATION
 // =========================================================================
+function clearFieldDiffs() {
+  document.querySelectorAll('#jobForm .field').forEach(f => f.classList.remove('field-updated'));
+  document.querySelectorAll('#jobForm .diff-pill').forEach(el => el.remove());
+}
+
+function applyFieldDiffs(diffs) {
+  clearFieldDiffs();
+  if (!diffs || typeof diffs !== 'object') return;
+  Object.entries(diffs).forEach(([fid, d]) => {
+    const wrap = document.querySelector(`#jobForm .field[data-field="${fid}"]`);
+    if (!wrap || !d) return;
+    wrap.classList.add('field-updated');
+    const pill = document.createElement('div');
+    pill.className = 'diff-pill';
+    pill.textContent = `↻ Updated (${d.time || 'now'}): ${d.oldVal || '(empty)'} → ${d.newVal}`;
+    wrap.appendChild(pill);
+  });
+}
+
 function clearFormState() {
   forceSubmitConfirm = false;
+  activeLiveJobId = null;
+  clearFieldDiffs();
   FIELD_IDS.forEach(fid => {
     const el = $('f-' + fid);
     if (el) el.value = '';
@@ -178,9 +213,6 @@ function runAnimatedFill(data, waAlert) {
 }
 
 function populateForm(data) {
-  let reviewCount = 0;
-  let filledCount = 0;
-
   FIELD_IDS.forEach(fid => {
     const item = data[fid] || { val: '', conf: 0 };
     const el = $('f-' + fid);
@@ -191,12 +223,9 @@ function populateForm(data) {
     el.value = item.val || '';
     wrap.classList.remove('autofilled', 'needs-review');
 
-    if (item.val) filledCount++;
-
     const isReview = Boolean(item.review) || (item.conf > 0 && item.conf < 80);
     if (isReview) {
       wrap.classList.add('needs-review');
-      reviewCount++;
       if (confEl) {
         confEl.textContent = item.val ? `${item.conf}% Check` : 'Missing';
         confEl.className = 'conf-tag conf-low';
@@ -213,7 +242,6 @@ function populateForm(data) {
     }
   });
 
-  // Special hints
   if (data.timeSlot && data.timeSlot.note) {
     $('hint-timeSlot').textContent = '⚠ ' + data.timeSlot.note;
     $('hint-timeSlot').className = 'field-hint hint-warn';
@@ -221,14 +249,10 @@ function populateForm(data) {
     $('hint-timeSlot').textContent = '';
   }
 
-  // Flags
   activeFlags = new Set(data.flags || []);
   renderFlags();
-
-  // Run live validators (ISO container + postal)
   runLiveValidators();
 
-  // Archive path preview
   const bl = ($('f-blNumber').value || 'JOB').replace(/[^A-Za-z0-9_-]/g, '');
   const cleanAtt = currentAttachmentName.endsWith('.pdf') ? currentAttachmentName : `${bl}.pdf`;
   $('driveArchivePath').textContent = `/Drive/DO-Archive/2026-12/${cleanAtt}`;
@@ -240,7 +264,6 @@ function populateForm(data) {
 }
 
 function runLiveValidators() {
-  // 1. ISO 6346 check
   const cVal = $('f-containerNo').value.trim().toUpperCase();
   const cRes = validateContainerNo(cVal);
   const cWrap = document.querySelector('.field[data-field="containerNo"]');
@@ -277,7 +300,6 @@ function runLiveValidators() {
     cHint.textContent = '';
   }
 
-  // 2. SG Postal Code check
   const pVal = $('f-postalCode').value.trim();
   const pHint = $('hint-postalCode');
   const pWrap = document.querySelector('.field[data-field="postalCode"]');
@@ -293,7 +315,6 @@ function runLiveValidators() {
     pWrap.classList.add('needs-review');
   }
 
-  // 3. Time slot cleared if user fills it
   const tVal = $('f-timeSlot').value.trim();
   const tWrap = document.querySelector('.field[data-field="timeSlot"]');
   if (tVal && tWrap.classList.contains('needs-review')) {
@@ -336,7 +357,6 @@ function updateFormStatusBanner() {
   }
 }
 
-// Live validation & bidirectional hover highlighting
 FIELD_IDS.forEach(fid => {
   const el = $('f-' + fid);
   const wrap = document.querySelector(`.field[data-field="${fid}"]`);
@@ -370,6 +390,8 @@ async function handleUploadedFile(file) {
   if (!file) return;
   const statusArea = $('pdfStatusArea');
   statusArea.innerHTML = '';
+  activeLiveJobId = null;
+  clearFieldDiffs();
   currentAttachmentName = file.name;
   activeSourceLabel = `Uploaded File (${file.name})`;
 
@@ -443,7 +465,6 @@ dz.addEventListener('drop', (e) => {
   if (f) handleUploadedFile(f);
 });
 
-// Generate & Download a real valid sample SG DO PDF on the fly
 function getSamplePdfText() {
   return `EVERBRIGHT FREIGHT LOGISTICS PTE LTD
 CONTAINER DELIVERY ORDER / HAULAGE INSTRUCTION
@@ -509,7 +530,6 @@ $('btnDownloadSamplePdf').addEventListener('click', (e) => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// Paste Email / WhatsApp Tab
 $('btnLoadSampleWA').addEventListener('click', () => {
   $('pasteInput').value = `Boss tmr 09:00 - 11:00 urgent 1x40HC CMAU8192049 import from PSA Pasir Panjang Terminal to 8 Benoi Sector Singapore 629843.
 Customer: Straits Hardware Trading Pte Ltd
@@ -521,6 +541,8 @@ $('btnClearPaste').addEventListener('click', () => { $('pasteInput').value = '';
 $('btnParsePaste').addEventListener('click', () => {
   const txt = $('pasteInput').value.trim();
   if (!txt) return;
+  activeLiveJobId = null;
+  clearFieldDiffs();
   activeSourceLabel = 'WhatsApp / Pasted Text';
   currentAttachmentName = 'whatsapp-booking-extract.pdf';
   const parsed = parseSgTruckingText(txt);
@@ -575,7 +597,8 @@ $('btnSimulateEmail').addEventListener('click', () => {
 
 $('btnClearForm').addEventListener('click', clearFormState);
 $('btnReRun').addEventListener('click', () => {
-  if (activeEmailId) selectEmail(activeEmailId);
+  if (activeLiveJobId) selectLiveJob(activeLiveJobId, false);
+  else if (activeEmailId) selectEmail(activeEmailId);
 });
 $('btnSaveDraft').addEventListener('click', () => {
   $('draftBadge').textContent = 'Draft Saved';
@@ -589,7 +612,7 @@ $('btnSaveDraft').addEventListener('click', () => {
 
 function updateMetricsAndQueue() {
   $('statJobs').textContent = submittedJobs.length;
-  const savedSec = submittedJobs.length * 195; // 3m 15s saved per job (3.5 min manual vs 15s review)
+  const savedSec = submittedJobs.length * 195;
   const mins = Math.floor(savedSec / 60);
   const secs = savedSec % 60;
   $('statTime').textContent = `${mins}m ${String(secs).padStart(2, '0')}s`;
@@ -621,7 +644,7 @@ function updateMetricsAndQueue() {
   `).join('');
 }
 
-$('btnSubmitJob').addEventListener('click', () => {
+$('btnSubmitJob').addEventListener('click', async () => {
   const cont = $('f-containerNo').value.trim().toUpperCase();
   if (!cont) {
     alert('Please load or enter a job first before approving.');
@@ -637,8 +660,32 @@ $('btnSubmitJob').addEventListener('click', () => {
     return;
   }
 
+  let assignedJobCode = `LP-${2601 + submittedJobs.length}`;
+
+  if (activeLiveJobId) {
+    try {
+      const fieldsPayload = {};
+      FIELD_IDS.forEach(fid => {
+        fieldsPayload[fid] = { val: $('f-' + fid).value.trim(), conf: 100 };
+      });
+      fieldsPayload.flags = Array.from(activeFlags);
+      const res = await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(activeLiveJobId)}/dispatch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: fieldsPayload })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.job?.jobCode) assignedJobCode = data.job.jobCode;
+        await pollLiveJobs(false);
+      }
+    } catch (err) {
+      console.warn('Live dispatch sync error:', err);
+    }
+  }
+
   const job = {
-    jobId: `LP-${2601 + submittedJobs.length}`,
+    jobId: assignedJobCode,
     jobType: $('f-jobType').value || 'Import Laden',
     containerNo: cont,
     sizeType: $('f-sizeType').value || '40HC',
@@ -652,6 +699,7 @@ $('btnSubmitJob').addEventListener('click', () => {
     drivePath: $('driveArchivePath').textContent
   };
 
+  submittedJobs = submittedJobs.filter(j => j.jobId !== job.jobId);
   submittedJobs.unshift(job);
   if (activeEmailId) {
     const em = EMAIL_SCENARIOS.find(e => e.id === activeEmailId);
@@ -662,6 +710,7 @@ $('btnSubmitJob').addEventListener('click', () => {
   setPipelineStep(4);
   updateMetricsAndQueue();
   forceSubmitConfirm = false;
+  clearFieldDiffs();
 
   $('draftBadge').textContent = `Dispatched · ${job.jobId}`;
   $('draftBadge').className = 'badge badge-green';
@@ -676,7 +725,349 @@ $('btnSubmitJob').addEventListener('click', () => {
 });
 
 // =========================================================================
-// 8. INIT: LOAD EMAIL 1 AUTOMATICALLY FOR INSTANT DEMO IMPACT
+// 8. LIVE ZOHO MAIL POLLING, THREAD VIEWER, REPLY COMPOSER & SETUP MODAL
+// =========================================================================
+function escapeHtml(s) {
+  return String(s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderLiveJobList() {
+  const list = $('liveJobList');
+  $('liveCount').textContent = liveJobs.length;
+  if (liveJobs.length === 0) {
+    list.innerHTML = '';
+    return;
+  }
+  list.innerHTML = liveJobs.map(j => {
+    const msgCount = (j.messages || []).length;
+    const diffCount = Object.keys(j.diffs || {}).length;
+    return `
+      <div class="email-item ${j.id === activeLiveJobId ? 'active' : ''}" data-live-id="${j.id}">
+        <div class="email-from">
+          <span class="unread-dot" style="background:${j.status === 'dispatched' ? '#16a34a' : '#10b981'}"></span>
+          <span>${escapeHtml(j.fromName)}</span>
+          ${j.status === 'dispatched'
+            ? `<span class="badge badge-green">✓ ${escapeHtml(j.jobCode || 'Dispatched')}</span>`
+            : (diffCount > 0
+                ? `<span class="badge badge-teal">↻ v${j.version} (${diffCount} updated)</span>`
+                : `<span class="badge badge-blue">Live · ${msgCount} msg${msgCount === 1 ? '' : 's'}</span>`)}
+        </div>
+        <div class="email-time">${escapeHtml(j.timeDisplay)}</div>
+        <div class="email-subject">${escapeHtml(j.subject)}</div>
+        <div class="email-meta">
+          <span>${escapeHtml(j.fromEmail)}</span>
+          ${j.containerNo ? `<span>· <code>${escapeHtml(j.containerNo)}</code></span>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  list.querySelectorAll('.email-item[data-live-id]').forEach(el => {
+    el.addEventListener('click', () => selectLiveJob(el.dataset.liveId, false));
+  });
+}
+
+function renderLiveThreadViewer(job) {
+  const viewer = $('liveThreadViewer');
+  if (!job) {
+    viewer.innerHTML = `
+      <div class="live-empty-box">
+        <div style="font-size:26px; margin-bottom:6px;">📡</div>
+        <h4>Listening for Live Zoho Mail Webhooks…</h4>
+        <p>Send a real email to your Zoho Mail (or reply to an existing thread) and this form will auto-fill and patch changed fields live with zero refresh.</p>
+        <button class="btn btn-primary btn-sm" id="btnOpenZohoEmpty" type="button">⚡ Connect Zoho Mail (2-min setup)</button>
+      </div>
+    `;
+    const b = $('btnOpenZohoEmpty');
+    if (b) b.addEventListener('click', openZohoModal);
+    return;
+  }
+
+  const msgs = job.messages || [];
+  const logs = job.changeLog || [];
+
+  viewer.innerHTML = `
+    <div class="email-header-box" style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+      <div>
+        <h3>${escapeHtml(job.subject)}</h3>
+        <div class="email-kv"><strong>From:</strong> ${escapeHtml(job.fromName)} &lt;${escapeHtml(job.fromEmail)}&gt; · <strong>Version:</strong> v${job.version}</div>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="btnDeleteLiveJob" type="button" title="Delete this test job from D1">🗑</button>
+    </div>
+
+    <div>
+      ${msgs.map((m, idx) => `
+        <div class="thread-msg ${idx === msgs.length - 1 ? 'latest' : ''}">
+          <div class="thread-msg-head">
+            <span><strong>#${idx + 1} ${escapeHtml(m.fromName)}</strong> <span class="badge badge-slate">${escapeHtml(m.channel || 'Zoho Mail')}</span></span>
+            <span class="email-time">${escapeHtml(m.time)}</span>
+          </div>
+          <div class="thread-msg-body">${escapeHtml(m.body)}</div>
+          ${(m.updatedFields && m.updatedFields.length) ? `
+            <div class="thread-msg-tags">
+              ${m.updatedFields.map(f => `<span class="badge badge-teal">${idx === 0 ? '+' : '↻'} ${escapeHtml(f)}</span>`).join('')}
+            </div>
+          ` : ''}
+        </div>
+      `).join('')}
+    </div>
+
+    <div class="reply-composer">
+      <div style="font-size:11.5px; font-weight:700; color:var(--brand-dark); margin-bottom:5px;">
+        💬 Test Live Follow-Up Reply (or reply directly in Zoho Mail)
+      </div>
+      <textarea id="liveReplyInput" placeholder="e.g. Sorry vessel delayed, push delivery to 09 Dec 14:00-16:00, seal SL994120, driver must have JI pass"></textarea>
+      <div class="reply-composer-actions">
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Vessel delayed, push delivery to 09 Dec 2026, time slot 14:00 - 16:00">↻ Push Date/Slot</button>
+          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Confirmed Seal No: SL994120. Driver must have valid Jurong Island Pass & live unstuffing.">+ Seal &amp; JI Pass</button>
+          <button class="btn btn-ghost btn-sm quick-reply-chip" type="button" data-text="Change empty return depot to Eng Kong Container Depot (Tuas).">↻ Change Depot</button>
+        </div>
+        <button class="btn btn-primary btn-sm" id="btnSendLiveReply" type="button">Send Reply → Patch Form</button>
+      </div>
+    </div>
+
+    ${logs.length ? `
+      <div class="changelog-box">
+        <div style="font-weight:700; color:var(--navy); margin-bottom:4px;">🕒 Live Change Audit Log (${logs.length})</div>
+        ${logs.slice(0, 8).map(l => `
+          <div class="changelog-item">
+            <span class="email-time">${escapeHtml(l.time)}</span> · <strong>${escapeHtml(l.sender)}</strong> (${escapeHtml(l.channel || 'Zoho')}): ${escapeHtml(l.summary)}
+          </div>
+        `).join('')}
+      </div>
+    ` : ''}
+  `;
+
+  viewer.querySelectorAll('.quick-reply-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      $('liveReplyInput').value = chip.dataset.text;
+    });
+  });
+
+  const sendBtn = $('btnSendLiveReply');
+  if (sendBtn) {
+    sendBtn.addEventListener('click', async () => {
+      const txt = $('liveReplyInput').value.trim();
+      if (!txt) return;
+      sendBtn.disabled = true;
+      sendBtn.textContent = 'Patching…';
+      try {
+        const res = await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(job.id)}/reply`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: txt, channel: 'Live Follow-up' })
+        });
+        const data = await res.json();
+        if (data.ok && data.job) {
+          seenLiveVersions.set(data.job.id, data.job.version);
+          await pollLiveJobs(false);
+          selectLiveJob(data.job.id, true, data.changedFields);
+        }
+      } catch (e) {
+        alert('Reply failed: ' + e.message);
+      } finally {
+        sendBtn.disabled = false;
+        sendBtn.textContent = 'Send Reply → Patch Form';
+      }
+    });
+  }
+
+  const delBtn = $('btnDeleteLiveJob');
+  if (delBtn) {
+    delBtn.addEventListener('click', async () => {
+      if (!confirm('Delete this live job from D1?')) return;
+      await fetch(`${API_BASE}/api/live-jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' });
+      activeLiveJobId = null;
+      seenLiveVersions.delete(job.id);
+      await pollLiveJobs(false);
+      if (liveJobs.length > 0) selectLiveJob(liveJobs[0].id, false);
+      else {
+        renderLiveThreadViewer(null);
+        clearFormState();
+      }
+    });
+  }
+}
+
+function selectLiveJob(jobId, isLivePatch = false, changedFieldsOverride = null) {
+  const job = liveJobs.find(j => j.id === jobId);
+  if (!job) return;
+  activeLiveJobId = job.id;
+  activeEmailId = null;
+  activeSourceLabel = `Live Zoho (${job.fromName})`;
+  currentAttachmentName = `${(job.blNumber || job.containerNo || job.id)}.pdf`;
+
+  renderLiveJobList();
+  renderLiveThreadViewer(job);
+  populateForm(job.fields || {});
+  applyFieldDiffs(job.diffs || {});
+  setPipelineStep(job.status === 'dispatched' ? 4 : 3);
+
+  const changed = changedFieldsOverride || Object.keys(job.diffs || {});
+  if (isLivePatch && changed.length > 0) {
+    $('formStatusBanner').className = 'status-banner ok';
+    $('formStatusText').innerHTML = `<strong>⚡ Live Thread Update (v${job.version})</strong> — patched ${changed.length} field(s): <code>${escapeHtml(changed.join(', '))}</code>`;
+    showWhatsAppToast({
+      title: `⚡ Live Update (v${job.version}): ${job.containerNo || job.subject}`,
+      text: `Updated fields: ${changed.join(', ')}\n${Object.entries(job.diffs || {}).slice(0, 3).map(([k, d]) => `• ${k}: ${d.oldVal} → ${d.newVal}`).join('\n')}`,
+      focusField: changed[0] === 'flags' ? null : changed[0]
+    });
+  } else if (isLivePatch) {
+    showWhatsAppToast({
+      title: `📩 Live Zoho Email Received`,
+      text: `${job.fromName}: ${job.subject}\nAuto-filled into TMS form automatically.`,
+      focusField: null
+    });
+  }
+}
+
+async function pollLiveJobs(triggerAutoSwitch = true) {
+  try {
+    const res = await fetch(`${API_BASE}/api/live-jobs`, { cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const incoming = data.jobs || [];
+
+    const pill = $('liveSyncPill');
+    pill.classList.remove('offline');
+    $('liveSyncText').textContent = `Live Zoho Sync (${incoming.length})`;
+
+    let freshlyChangedJob = null;
+    let isBrandNew = false;
+
+    for (const j of incoming) {
+      const prevVer = seenLiveVersions.get(j.id);
+      if (livePollInitialized && (prevVer === undefined || j.version > prevVer)) {
+        freshlyChangedJob = j;
+        isBrandNew = prevVer === undefined;
+      }
+      seenLiveVersions.set(j.id, j.version);
+    }
+
+    liveJobs = incoming;
+    renderLiveJobList();
+
+    for (const j of incoming) {
+      if (j.status === 'dispatched' && !submittedJobs.some(s => s.jobId === j.jobCode)) {
+        const f = j.fields || {};
+        submittedJobs.unshift({
+          jobId: j.jobCode || j.id,
+          jobType: f.jobType?.val || 'Import Laden',
+          containerNo: f.containerNo?.val || j.containerNo || 'TBC',
+          sizeType: f.sizeType?.val || '40HC',
+          pickupLocation: f.pickupLocation?.val || 'PSA Port',
+          deliveryAddress: f.deliveryAddress?.val || 'SG Warehouse',
+          postalCode: f.postalCode?.val || '------',
+          requestedDate: f.requestedDate?.val || 'TBC',
+          timeSlot: f.timeSlot?.val || 'TBC',
+          flags: f.flags || [],
+          source: `Live Zoho (${j.fromName})`,
+          drivePath: `/Drive/DO-Archive/2026-12/${j.blNumber || j.id}.pdf`
+        });
+      }
+    }
+    updateMetricsAndQueue();
+
+    if (!livePollInitialized) {
+      livePollInitialized = true;
+      if (liveJobs.length > 0) {
+        renderLiveThreadViewer(liveJobs[0]);
+      }
+      return;
+    }
+
+    if (triggerAutoSwitch && freshlyChangedJob) {
+      switchTab('live');
+      selectLiveJob(freshlyChangedJob.id, true);
+      if (isBrandNew) {
+        $('formStatusBanner').className = 'status-banner ok';
+        $('formStatusText').innerHTML = `<strong>🟢 Live Zoho Email Arrived!</strong> Auto-filled directly from <strong>${escapeHtml(freshlyChangedJob.fromName)}</strong>.`;
+      }
+    } else if (activeLiveJobId) {
+      const active = liveJobs.find(j => j.id === activeLiveJobId);
+      if (active) renderLiveThreadViewer(active);
+    }
+  } catch (err) {
+    const pill = $('liveSyncPill');
+    pill.classList.add('offline');
+    $('liveSyncText').textContent = 'Live Sync Offline';
+  }
+}
+
+function openZohoModal() { $('zohoModal').classList.add('open'); }
+function closeZohoModal() { $('zohoModal').classList.remove('open'); }
+
+['btnOpenZohoModal', 'btnOpenZohoModal2', 'btnOpenZohoModal3'].forEach(id => {
+  const b = $(id);
+  if (b) b.addEventListener('click', openZohoModal);
+});
+$('btnCloseZohoModal').addEventListener('click', closeZohoModal);
+$('zohoModal').addEventListener('click', (e) => { if (e.target === $('zohoModal')) closeZohoModal(); });
+$('btnRefreshLive').addEventListener('click', () => pollLiveJobs(true));
+
+$('zohoTokenInput').addEventListener('input', () => {
+  const tok = $('zohoTokenInput').value.trim() || 'YOUR_TOKEN';
+  const fullUrl = `https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=${tok}`;
+  $('webhookEndpointDisplay').textContent = fullUrl;
+  $('delugeSnippet').textContent = `response = invokeurl
+[
+  url: "${fullUrl}"
+  type: POST
+  parameters: {
+    "from": fromAddress,
+    "subject": subject,
+    "body": content,
+    "threadId": messageId
+  }
+];`;
+});
+
+$('btnCopyWebhook').addEventListener('click', () => {
+  navigator.clipboard?.writeText($('webhookEndpointDisplay').textContent);
+  $('btnCopyWebhook').textContent = 'Copied ✓';
+  setTimeout(() => { $('btnCopyWebhook').textContent = 'Copy'; }, 1500);
+});
+
+$('btnTestWebhookPush').addEventListener('click', async () => {
+  const tok = $('zohoTokenInput').value.trim();
+  const statusEl = $('testPushStatus');
+  if (!tok) {
+    statusEl.innerHTML = '<span style="color:var(--amber);">Paste your webhook token above first.</span>';
+    return;
+  }
+  statusEl.textContent = 'Sending real webhook POST to Cloudflare Worker + D1…';
+  try {
+    const res = await fetch(`${API_BASE}/api/zoho-webhook?token=${encodeURIComponent(tok)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: 'Pacific Freight SG <ops@pacificfreight.com.sg>',
+        subject: 'Live Zoho Test — Import 40HC MSCU4829104 Tuas Port',
+        body: 'Hi Ops, Import Laden 1x40HC MSCU4829104, B/L MEDUSG998811, Vessel MSC GULSUN / 418E, Gross Weight 21,500 kg. Pickup PSA Tuas Mega Port (T1), Deliver to 15 Tuas South Ave 3, Singapore 637363. Date: 08 Dec 2026. Time Slot: TBC. Empty return Cogent Depot.',
+        channel: 'Zoho Mail'
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    statusEl.innerHTML = `<span style="color:var(--green); font-weight:600;">✅ Webhook accepted (${data.mode}, ${data.job.id})! Switching to Live Zoho tab…</span>`;
+    setTimeout(() => {
+      closeZohoModal();
+      pollLiveJobs(true);
+    }, 500);
+  } catch (err) {
+    statusEl.innerHTML = `<span style="color:var(--red);">❌ ${escapeHtml(err.message)}</span>`;
+  }
+});
+
+// =========================================================================
+// 9. INIT: LOAD DEMO EMAIL 1 + START LIVE ZOHO POLLING
 // =========================================================================
 renderEmailList();
 selectEmail('email-1');
+pollLiveJobs(false);
+setInterval(() => pollLiveJobs(true), 2500);
