@@ -350,7 +350,8 @@
         <div class="setup-step">
           <div class="setup-step-title">2A. Zoho Flow (No-Code — Recommended, 2 mins)</div>
           <ol class="setup-list">
-            <li>Open <strong>Zoho Flow</strong> → Create Flow → Trigger: <strong>Zoho Mail → New Email</strong> (filter by subject/folder if desired).</li>
+            <li>Open <strong>Zoho Flow</strong> → Create Flow → Trigger: <strong>Zoho Mail → New Email</strong>.</li>
+            <li>Add Decision/Filter: <strong>Subject contains <code>TMS-NEW-JO</code></strong> <em>(also enforced server-side — all other emails are dropped and never stored)</em>.</li>
             <li>Add Action: <strong>Webhook → POST</strong> to your Webhook URL above.</li>
             <li>Payload Type: <code>application/json</code> with fields: <code>from</code>, <code>subject</code>, <code>body</code> (HTML or Plain Text), <code>threadId</code>.</li>
           </ol>
@@ -358,24 +359,27 @@
 
         <div class="setup-step">
           <div class="setup-step-title">2B. Zoho Mail Filter + Deluge Custom Function (Native, Free)</div>
-          <pre class="code-block" id="delugeSnippet">response = invokeurl
-[
-  url: "https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN"
-  type: POST
-  parameters: {
-    "from": fromAddress,
-    "subject": subject,
-    "body": content,
-    "threadId": messageId
-  }
-];</pre>
+          <pre class="code-block" id="delugeSnippet">if (subject.containsIgnoreCase("TMS-NEW-JO"))
+{
+  response = invokeurl
+  [
+    url: "https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=YOUR_TOKEN"
+    type: POST
+    parameters: {
+      "from": fromAddress,
+      "subject": subject,
+      "body": content,
+      "threadId": messageId
+    }
+  ];
+}</pre>
         </div>
 
         <div class="setup-step" style="margin-bottom:0;">
-          <div class="setup-step-title">3. How Live Thread Updates Work</div>
+          <div class="setup-step-title">3. How Live Thread Updates Work (Privacy Protected)</div>
           <p style="margin:0; font-size:12px; color:var(--text-muted);">
-            Send Email #1 (e.g. <em>"Import 40HC MSCU4829104 Tuas Port to 15 Tuas South Ave 3 S637363, date 07 Dec, time TBC"</em>).
-            Then <strong>reply to that same email</strong> with <em>"Push to 09 Dec 14:00-16:00, seal SL99102, need JI pass"</em> — the Worker strips quoted reply history, matches the thread automatically, patches only the changed fields, and flashes <code>OLD → NEW</code> diff badges live on screen.
+            Only emails with <code>TMS-NEW-JO</code> in the subject are ingested (e.g. <em>"[TMS-NEW-JO] Import 40HC MSCU4829104 Tuas Port"</em>). Any normal personal/work email is immediately ignored and never saved to D1.
+            When you <strong>reply to that thread</strong> (<code>Re: [TMS-NEW-JO] ...</code>), it still matches the filter, strips quoted history, patches only changed fields, and flashes <code>OLD → NEW</code> diff badges live.
           </p>
         </div>
       </div>

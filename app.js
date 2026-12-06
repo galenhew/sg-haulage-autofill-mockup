@@ -1014,17 +1014,20 @@ $('zohoTokenInput').addEventListener('input', () => {
   const tok = $('zohoTokenInput').value.trim() || 'YOUR_TOKEN';
   const fullUrl = `https://sg-haulage-autofill-mockup.poinapot.workers.dev/api/zoho-webhook?token=${tok}`;
   $('webhookEndpointDisplay').textContent = fullUrl;
-  $('delugeSnippet').textContent = `response = invokeurl
-[
-  url: "${fullUrl}"
-  type: POST
-  parameters: {
-    "from": fromAddress,
-    "subject": subject,
-    "body": content,
-    "threadId": messageId
-  }
-];`;
+  $('delugeSnippet').textContent = `if (subject.containsIgnoreCase("TMS-NEW-JO"))
+{
+  response = invokeurl
+  [
+    url: "${fullUrl}"
+    type: POST
+    parameters: {
+      "from": fromAddress,
+      "subject": subject,
+      "body": content,
+      "threadId": messageId
+    }
+  ];
+}`;
 });
 
 $('btnCopyWebhook').addEventListener('click', () => {
@@ -1047,7 +1050,7 @@ $('btnTestWebhookPush').addEventListener('click', async () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         from: 'Pacific Freight SG <ops@pacificfreight.com.sg>',
-        subject: 'Live Zoho Test — Import 40HC MSCU4829104 Tuas Port',
+        subject: '[TMS-NEW-JO] Import 40HC MSCU4829104 Tuas Port',
         body: 'Hi Ops, Import Laden 1x40HC MSCU4829104, B/L MEDUSG998811, Vessel MSC GULSUN / 418E, Gross Weight 21,500 kg. Pickup PSA Tuas Mega Port (T1), Deliver to 15 Tuas South Ave 3, Singapore 637363. Date: 08 Dec 2026. Time Slot: TBC. Empty return Cogent Depot.',
         channel: 'Zoho Mail'
       })
