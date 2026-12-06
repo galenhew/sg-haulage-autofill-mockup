@@ -116,8 +116,8 @@ function parseSgTruckingText(rawText) {
     result.weightKg = { val: '', conf: 0 };
   }
 
-  // SG Postal Code (6 digits, preferring ones preceded by Singapore / S / SG)
-  const postalMatch = text.match(/(?:Singapore|S\'pore|SG|S)\s*[-#:]?\s*(\d{6})\b/i) || text.match(/\b([0-8]\d{5})\b/);
+  // SG Postal Code (6 digits, requiring word boundary before Singapore / SG / S)
+  const postalMatch = text.match(/\b(?:Singapore|S\'pore|SG|S)\s*[-#:]?\s*([0-8]\d{5})\b/i) || text.match(/\b([0-8]\d{5})\b/);
   result.postalCode = postalMatch ? { val: postalMatch[1], conf: 98 } : { val: '', conf: 40, review: true };
 
   // Pickup Terminal / Location
@@ -191,7 +191,6 @@ async function extractPdfTextOffline(arrayBuffer) {
 
   function decodePdfTextOps(str) {
     const out = [];
-    // Match (...) Tj and [(...) ...] TJ
     const tjRegex = /\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g;
     let m;
     while ((m = tjRegex.exec(str)) !== null) {
@@ -211,11 +210,9 @@ async function extractPdfTextOffline(arrayBuffer) {
     return out.join('\n');
   }
 
-  // 1. Try direct uncompressed text operators first
   const direct = decodePdfTextOps(latin1);
   if (direct.trim().length > 20) chunks.push(direct);
 
-  // 2. Try FlateDecode streams via browser native DecompressionStream if available
   if (chunks.length === 0 && typeof DecompressionStream !== 'undefined') {
     const streamRegex = /stream\r?\n([\s\S]*?)\r?\nendstream/g;
     let sm;
@@ -231,9 +228,7 @@ async function extractPdfTextOffline(arrayBuffer) {
         const decompressed = await new Response(ds.readable).text();
         const decoded = decodePdfTextOps(decompressed);
         if (decoded.trim()) chunks.push(decoded);
-      } catch (_) {
-        // Skip non-flate or image streams
-      }
+      } catch (_) {}
     }
   }
 
@@ -243,7 +238,6 @@ async function extractPdfTextOffline(arrayBuffer) {
 async function extractTextFromPdfFile(file) {
   const arrayBuffer = await file.arrayBuffer();
 
-  // Prefer PDF.js if loaded from CDN
   if (window.pdfjsLib) {
     try {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc =
