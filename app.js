@@ -1,4 +1,4 @@
-// Minimalist LionPort TMS — Live Inbound Email + Workers AI + Human-in-the-Loop Updates
+// Minimalist TMS — Live Inbound Email + Workers AI + Human-in-the-Loop Updates
 
 let activeLiveJobId = null;
 let lastRenderedThreadKey = '';
@@ -511,7 +511,7 @@ $('btnSubmitJob').addEventListener('click', async () => {
     return;
   }
 
-  let jobCode = `LP-${2601 + submittedJobs.length}`;
+  let jobCode = `JO-${2601 + submittedJobs.length}`;
   if (activeLiveJobId) {
     try {
       const fieldsPayload = {};
@@ -878,6 +878,15 @@ async function pollLiveJobs(autoSwitch = true) {
     $('liveSyncPill').classList.add('offline');
     $('liveSyncText').textContent = 'Offline';
   }
+}
+
+// Set browser favicon from the cat logo
+if ($('brandLogo')?.src) {
+  const link = document.createElement('link');
+  link.rel = 'icon';
+  link.type = 'image/jpeg';
+  link.href = $('brandLogo').src;
+  document.head.appendChild(link);
 }
 
 // INIT: Start clean, poll live D1 inbox
